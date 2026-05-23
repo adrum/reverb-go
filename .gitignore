@@ -1,1 +1,21 @@
 *.local*
+
+# Dependencies pulled in by smoke scripts in examples/
+node_modules/
+vendor/
+
+# Local databases created by ./reverb --db sqlite://...
+*.db
+*.sqlite
+*.sqlite3
+
+# Built binaries
+/reverb
+reverb-linux-*
+reverb-darwin-*
+reverb-windows-*
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
