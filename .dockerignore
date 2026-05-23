@@ -1,0 +1,14 @@
+# keep the build context lean
+.git
+.github
+*.md
+!README.md
+examples/
+.env
+.env.example
+/reverb
+*.db
+*.test
+*.out
+.idea
+.vscode
