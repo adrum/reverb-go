@@ -1,0 +1,295 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/laravel/reverb-go/internal/admin"
+	"github.com/laravel/reverb-go/internal/apps"
+	"github.com/laravel/reverb-go/internal/config"
+	"github.com/laravel/reverb-go/internal/pubsub"
+	"github.com/laravel/reverb-go/internal/pusher"
+	"github.com/laravel/reverb-go/internal/server"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	var (
+		host           string
+		port           int
+		path           string
+		yamlPath       string
+		laravelPath    string
+		pubsubFormat   string
+		tlsCert        string
+		tlsKey         string
+		dbDSN          string
+		adminPrefix    string
+		adminDisabled  bool
+		inspectorOn    bool
+		verbose        bool
+	)
+	flag.StringVar(&host, "host", "", "bind host (overrides config)")
+	flag.IntVar(&port, "port", 0, "bind port (overrides config)")
+	flag.StringVar(&path, "path", "", "URL prefix (overrides config)")
+	flag.StringVar(&yamlPath, "config", "", "path to YAML config")
+	flag.StringVar(&laravelPath, "laravel-config", "", "path to Laravel project root to ingest config/reverb.php")
+	flag.StringVar(&pubsubFormat, "pubsub-format", "json", "scaling pub/sub wire format: json or php")
+	flag.StringVar(&tlsCert, "tls-cert", "", "TLS certificate file")
+	flag.StringVar(&tlsKey, "tls-key", "", "TLS private key file")
+	flag.StringVar(&dbDSN, "db", "", `database DSN for dynamic apps. Examples:
+	  sqlite:///var/lib/reverb/apps.db
+	  postgres://user:pass@host:5432/reverb?sslmode=disable
+	(also accepted: bare path → SQLite; file:... → SQLite)`)
+	flag.StringVar(&adminPrefix, "admin-prefix", "/_reverb", "URL prefix for admin UI")
+	flag.BoolVar(&adminDisabled, "admin-disabled", false, "disable admin UI completely")
+	flag.BoolVar(&inspectorOn, "inspector", false, "enable the live broadcast inspector (feature flag)")
+	flag.BoolVar(&verbose, "v", false, "verbose logging")
+	flag.Parse()
+
+	// Env fallback for flag-only options. Flag values take precedence when set.
+	if dbDSN == "" {
+		dbDSN = os.Getenv("REVERB_DB")
+	}
+
+	logLevel := slog.LevelInfo
+	if verbose {
+		logLevel = slog.LevelDebug
+	}
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: logLevel}))
+
+	cfg, err := config.LoadYAML(yamlPath)
+	if err != nil {
+		return err
+	}
+	cfg.LoadAppFromEnv()
+	if laravelPath != "" {
+		if err := cfg.LoadFromLaravel(laravelPath); err != nil {
+			return err
+		}
+	}
+	if host != "" {
+		cfg.Server.Host = host
+	}
+	if port != 0 {
+		cfg.Server.Port = port
+	}
+	if path != "" {
+		cfg.Server.Path = path
+	}
+	if tlsCert != "" {
+		cfg.Server.TLSCert = tlsCert
+	}
+	if tlsKey != "" {
+		cfg.Server.TLSKey = tlsKey
+	}
+
+	// Build the app store: config-backed static manager always loaded; an
+	// optional SQL store (SQLite or Postgres, chosen by DSN) is layered on top.
+	var store apps.Store = apps.NewManager(cfg.Apps)
+	var sqlStore *apps.SQLStore
+	if dbDSN != "" {
+		sqlStore, err = apps.Open(dbDSN)
+		if err != nil {
+			return fmt.Errorf("open db: %w", err)
+		}
+		store = apps.NewMerged(apps.NewManager(cfg.Apps), sqlStore)
+		log.Info("apps store", "driver", sqlStore.Dialect(), "config_apps", len(cfg.Apps), "db_apps", len(sqlStore.All()))
+	}
+
+	if len(store.All()) == 0 && dbDSN == "" {
+		return fmt.Errorf("no applications configured (set REVERB_APP_* env, --config, --laravel-config, or --db)")
+	}
+
+	// Pusher runtime.
+	metrics := pusher.NewMetrics(300)
+	tap := pusher.NewTap(500)
+	if inspectorOn {
+		tap.SetEnabled(true)
+	}
+	channels := pusher.NewChannelManager()
+	channels.Tap = tap
+	registry := pusher.NewRegistry()
+	registry.Metrics = metrics
+	dispatcher := &pusher.Dispatcher{Channels: channels, Metrics: metrics}
+	handler := pusher.NewHandler(channels)
+
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+
+	go metrics.Run(ctx.Done(), registry.TotalOpen)
+
+	var publisher pusher.NodePublisher
+	var scaling *pubsub.Driver
+	if cfg.Scaling.Enabled {
+		drv, err := pubsub.New(cfg.Scaling, pubsub.Format(pubsubFormat), store, dispatcher, channels, registry, log)
+		if err != nil {
+			return fmt.Errorf("scaling: %w", err)
+		}
+		if drv != nil {
+			if err := drv.Start(ctx); err != nil {
+				return fmt.Errorf("scaling start: %w", err)
+			}
+			scaling = drv
+			publisher = drv
+			log.Info("redis scaling enabled", "channel", cfg.Scaling.Channel, "format", pubsubFormat)
+		}
+	}
+
+	ws := &server.WSServer{
+		Apps: store, Handler: handler, Channels: channels, Registry: registry,
+		Metrics: metrics, Path: cfg.Server.Path, Log: log,
+	}
+	httpAPI := &server.HTTPServer{
+		Apps: store, Channels: channels, Registry: registry,
+		Dispatcher: dispatcher, Publisher: publisher,
+		Path: cfg.Server.Path, Log: log,
+	}
+
+	mux := http.NewServeMux()
+	for pat, h := range muxHandlers(httpAPI) {
+		mux.Handle(pat, h)
+	}
+	wsPrefix := strings.TrimRight("/"+strings.Trim(cfg.Server.Path, "/"), "/") + "/app/"
+	mux.Handle(wsPrefix, ws.HTTPHandler())
+
+	// Admin UI.
+	if !adminDisabled {
+		oidcCfg, oidcOn := readOIDCConfig()
+		basicUser := os.Getenv("REVERB_ADMIN_USER")
+		basicPass := os.Getenv("REVERB_ADMIN_PASSWORD")
+		if oidcOn && basicUser != "" {
+			log.Warn("REVERB_ADMIN_USER ignored because REVERB_OIDC_ISSUER is set; OIDC mode wins by design")
+		}
+		auth := admin.NewAuth(basicUser, basicPass, oidcOn)
+
+		adminSrv := &admin.Server{
+			Prefix: adminPrefix, Apps: store, Channels: channels, Registry: registry,
+			Metrics: metrics, Auth: auth, Log: log,
+		}
+		if inspectorOn {
+			adminSrv.Tap = tap
+		}
+		if oidcOn {
+			provider, err := admin.NewOIDCProvider(ctx, oidcCfg, auth, log)
+			if err != nil {
+				return fmt.Errorf("oidc: %w", err)
+			}
+			adminSrv.OIDC = provider
+		}
+		if sqlStore != nil {
+			audit, err := admin.NewAuditLog(sqlStore.DB(), sqlStore.Dialect())
+			if err != nil {
+				return fmt.Errorf("audit log: %w", err)
+			}
+			adminSrv.Audit = audit
+		}
+		if err := adminSrv.Mount(mux); err != nil {
+			return fmt.Errorf("admin mount: %w", err)
+		}
+		log.Info("admin UI", "prefix", adminPrefix, "mode", auth.Mode.String(), "inspector", inspectorOn)
+	}
+
+	addr := fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	useTLS := cfg.Server.TLSCert != "" && cfg.Server.TLSKey != ""
+	scheme := "http"
+	if useTLS {
+		scheme = "https"
+	}
+	log.Info("reverb-go listening", "addr", addr, "scheme", scheme, "apps", len(store.All()), "path", cfg.Server.Path)
+
+	errCh := make(chan error, 1)
+	go func() {
+		if useTLS {
+			errCh <- srv.ListenAndServeTLS(cfg.Server.TLSCert, cfg.Server.TLSKey)
+		} else {
+			errCh <- srv.ListenAndServe()
+		}
+	}()
+
+	select {
+	case <-ctx.Done():
+		log.Info("shutting down", "open_connections", registry.TotalOpen())
+		// Send pusher:error 4200 to every live connection so clients reconnect
+		// immediately to the next available node, then drop them. Pusher-protocol
+		// clients (pusher-js, Echo) treat 4200 as "try again right now."
+		registry.Drain("Server is shutting down", 500*time.Millisecond)
+		shutCtx, shutCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer shutCancel()
+		_ = srv.Shutdown(shutCtx)
+		if scaling != nil {
+			_ = scaling.Close()
+		}
+		if sqlStore != nil {
+			_ = sqlStore.Close()
+		}
+		return nil
+	case err := <-errCh:
+		return err
+	}
+}
+
+// readOIDCConfig reads REVERB_OIDC_* env vars. Returns (cfg, false) when the
+// issuer is unset (= OIDC not configured); otherwise returns the parsed
+// config and true.
+func readOIDCConfig() (admin.OIDCConfig, bool) {
+	issuer := os.Getenv("REVERB_OIDC_ISSUER")
+	if issuer == "" {
+		return admin.OIDCConfig{}, false
+	}
+	splitList := func(v string) []string {
+		if v == "" {
+			return nil
+		}
+		parts := strings.Split(v, ",")
+		out := parts[:0]
+		for _, p := range parts {
+			if p = strings.TrimSpace(p); p != "" {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+	return admin.OIDCConfig{
+		IssuerURL:      issuer,
+		ClientID:       os.Getenv("REVERB_OIDC_CLIENT_ID"),
+		ClientSecret:   os.Getenv("REVERB_OIDC_CLIENT_SECRET"),
+		RedirectURL:    os.Getenv("REVERB_OIDC_REDIRECT_URL"),
+		Scopes:         splitList(os.Getenv("REVERB_OIDC_SCOPES")),
+		AllowedEmails:  splitList(os.Getenv("REVERB_OIDC_ALLOWED_EMAILS")),
+		AllowedDomains: splitList(os.Getenv("REVERB_OIDC_ALLOWED_DOMAINS")),
+		AllowedGroups:  splitList(os.Getenv("REVERB_OIDC_ALLOWED_GROUPS")),
+	}, true
+}
+
+func muxHandlers(s *server.HTTPServer) map[string]http.Handler {
+	out := map[string]http.Handler{}
+	prefix := strings.TrimRight("/"+strings.Trim(s.Path, "/"), "/")
+	out[prefix+"/up"] = s.Mux()
+	out[prefix+"/apps/"] = s.Mux()
+	if prefix == "" {
+		out["/up"] = s.Mux()
+		out["/apps/"] = s.Mux()
+	}
+	return out
+}
