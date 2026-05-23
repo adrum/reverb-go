@@ -26,6 +26,12 @@ type Server struct {
 	MaxRequestSize int    `yaml:"max_request_size"`
 	TLSCert        string `yaml:"tls_cert"`
 	TLSKey         string `yaml:"tls_key"`
+
+	// Socket, when set, switches the listener from TCP host:port to a unix
+	// domain socket at this filesystem path. Mutually exclusive with TLS —
+	// terminate TLS at a reverse proxy in front of the socket instead.
+	Socket     string `yaml:"socket"`
+	SocketMode int    `yaml:"socket_mode"` // octal file mode; 0 → 0600
 }
 
 type Scaling struct {
@@ -50,6 +56,8 @@ func Default() *Config {
 			MaxRequestSize: envInt("REVERB_MAX_REQUEST_SIZE", 10000),
 			TLSCert:        env("REVERB_TLS_CERT", ""),
 			TLSKey:         env("REVERB_TLS_KEY", ""),
+			Socket:         env("REVERB_SOCKET", ""),
+			SocketMode:     envOctal("REVERB_SOCKET_MODE", 0),
 		},
 		Scaling: Scaling{
 			Enabled:  envBool("REVERB_SCALING_ENABLED", false),
@@ -260,6 +268,20 @@ func envInt(k string, d int) int {
 		}
 	}
 	return d
+}
+
+// envOctal parses an env var as a file mode (e.g. "0660" or "660"). Returns
+// d when unset or unparseable.
+func envOctal(k string, d int) int {
+	v := os.Getenv(k)
+	if v == "" {
+		return d
+	}
+	n, err := strconv.ParseInt(v, 8, 32)
+	if err != nil {
+		return d
+	}
+	return int(n)
 }
 
 func envBool(k string, d bool) bool {

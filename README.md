@@ -175,8 +175,28 @@ This is the recommended deployment shape. The Pusher protocol doesn't
 depend on knowing the client used TLS, and HMAC signatures don't include
 host or scheme, so TLS termination is invisible to everything.
 
+You can serve over TCP (`--host` / `--port`) or over a unix domain socket
+(`--socket`). Unix sockets are a cleaner pairing with a local reverse
+proxy: no port to collide on, filesystem permissions instead of network
+ACLs, and you can scope access by user/group via `--socket-mode`.
+
+```bash
+# TCP — the default; works with any proxy on any host
+./reverb --host 127.0.0.1 --port 8080
+
+# Unix domain socket — proxy on the same host, file-permission-scoped
+./reverb --socket /run/reverb/reverb.sock --socket-mode 0660
+```
+
+`--socket` and `--tls-cert`/`--tls-key` are mutually exclusive — terminate
+TLS at the proxy when fronting a socket.
+
 ```nginx
+# TCP upstream:
 upstream reverb { server 127.0.0.1:8080; }
+
+# Unix-socket upstream (pair with --socket on reverb-go):
+# upstream reverb { server unix:/run/reverb/reverb.sock; }
 
 server {
   listen 443 ssl http2;
@@ -197,6 +217,9 @@ server {
   }
 }
 ```
+
+Caddy is even shorter — `reverse_proxy unix//run/reverb/reverb.sock` does
+all the WebSocket-aware framing for you.
 
 **Path-rewriting gotcha:** if the proxy strips a prefix before forwarding
 (e.g. `/reverb/...` → `/...`), Laravel's `REVERB_PATH` must match what the
@@ -306,6 +329,8 @@ so existing Reverb deployments can drop these straight in.
 | `REVERB_SERVER_PATH` | (empty) | URL prefix for all routes |
 | `REVERB_MAX_REQUEST_SIZE` | `10000` | Max HTTP request body size |
 | `REVERB_TLS_CERT` / `REVERB_TLS_KEY` | — | Standalone TLS cert + key |
+| `REVERB_SOCKET` | — | Unix socket path; mutually exclusive with TLS |
+| `REVERB_SOCKET_MODE` | `0600` | Octal file mode for the unix socket |
 | `REVERB_APP_ID` / `_KEY` / `_SECRET` | — | Single-app credentials |
 | `REVERB_APP_PING_INTERVAL` | `60` | Seconds between server pings |
 | `REVERB_APP_ACTIVITY_TIMEOUT` | `30` | Seconds before idle pruning |
@@ -333,6 +358,8 @@ so existing Reverb deployments can drop these straight in.
 --laravel-config <dir>    Path to Laravel project root; ingests config/reverb.php
 --tls-cert <file>         Enable HTTPS/WSS when paired with --tls-key
 --tls-key <file>          TLS private key
+--socket <path>           Listen on a unix domain socket instead of host:port
+--socket-mode <octal>     File mode for the unix socket (default 0600)
 --pubsub-format json|php  Redis envelope format (default json)
 --db <dsn>                Database DSN for dynamic apps (SQLite or Postgres)
 --admin-prefix <prefix>   Admin UI URL prefix (default /_reverb)

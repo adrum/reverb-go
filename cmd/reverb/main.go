@@ -5,9 +5,11 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -37,6 +39,8 @@ func run() error {
 		pubsubFormat   string
 		tlsCert        string
 		tlsKey         string
+		socketPath     string
+		socketModeStr  string
 		dbDSN          string
 		adminPrefix    string
 		adminDisabled  bool
@@ -51,6 +55,8 @@ func run() error {
 	flag.StringVar(&pubsubFormat, "pubsub-format", "json", "scaling pub/sub wire format: json or php")
 	flag.StringVar(&tlsCert, "tls-cert", "", "TLS certificate file")
 	flag.StringVar(&tlsKey, "tls-key", "", "TLS private key file")
+	flag.StringVar(&socketPath, "socket", "", "listen on a unix domain socket at this path instead of host:port")
+	flag.StringVar(&socketModeStr, "socket-mode", "", "octal file mode for the unix socket (default 0600)")
 	flag.StringVar(&dbDSN, "db", "", `database DSN for dynamic apps. Examples:
 	  sqlite:///var/lib/reverb/apps.db
 	  postgres://user:pass@host:5432/reverb?sslmode=disable
@@ -96,6 +102,16 @@ func run() error {
 	}
 	if tlsKey != "" {
 		cfg.Server.TLSKey = tlsKey
+	}
+	if socketPath != "" {
+		cfg.Server.Socket = socketPath
+	}
+	if socketModeStr != "" {
+		n, err := strconv.ParseInt(socketModeStr, 8, 32)
+		if err != nil {
+			return fmt.Errorf("--socket-mode %q: must be octal (e.g. 0660)", socketModeStr)
+		}
+		cfg.Server.SocketMode = int(n)
 	}
 
 	// Build the app store: config-backed static manager always loaded; an
@@ -204,26 +220,55 @@ func run() error {
 		log.Info("admin UI", "prefix", adminPrefix, "mode", auth.Mode.String(), "inspector", inspectorOn)
 	}
 
-	addr := fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)
+	useTLS := cfg.Server.TLSCert != "" && cfg.Server.TLSKey != ""
+	useSocket := cfg.Server.Socket != ""
+	if useSocket && useTLS {
+		return fmt.Errorf("--socket and --tls-cert/--tls-key are mutually exclusive (terminate TLS at a reverse proxy in front of the socket)")
+	}
+
 	srv := &http.Server{
-		Addr:              addr,
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	useTLS := cfg.Server.TLSCert != "" && cfg.Server.TLSKey != ""
-	scheme := "http"
-	if useTLS {
-		scheme = "https"
+	// Build the listener based on transport. Unix sockets need explicit cleanup
+	// of any stale socket file at the path before binding, then again on shutdown.
+	var listener net.Listener
+	var listenDesc string
+	switch {
+	case useSocket:
+		mode := cfg.Server.SocketMode
+		if mode == 0 {
+			mode = 0o600
+		}
+		l, err := listenUnix(cfg.Server.Socket, os.FileMode(mode))
+		if err != nil {
+			return fmt.Errorf("listen unix %s: %w", cfg.Server.Socket, err)
+		}
+		listener = l
+		listenDesc = "unix://" + cfg.Server.Socket
+	default:
+		addr := fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)
+		srv.Addr = addr
+		l, err := net.Listen("tcp", addr)
+		if err != nil {
+			return fmt.Errorf("listen tcp %s: %w", addr, err)
+		}
+		listener = l
+		scheme := "http"
+		if useTLS {
+			scheme = "https"
+		}
+		listenDesc = scheme + "://" + addr
 	}
-	log.Info("reverb-go listening", "addr", addr, "scheme", scheme, "apps", len(store.All()), "path", cfg.Server.Path)
+	log.Info("reverb-go listening", "addr", listenDesc, "apps", len(store.All()), "path", cfg.Server.Path)
 
 	errCh := make(chan error, 1)
 	go func() {
 		if useTLS {
-			errCh <- srv.ListenAndServeTLS(cfg.Server.TLSCert, cfg.Server.TLSKey)
+			errCh <- srv.ServeTLS(listener, cfg.Server.TLSCert, cfg.Server.TLSKey)
 		} else {
-			errCh <- srv.ListenAndServe()
+			errCh <- srv.Serve(listener)
 		}
 	}()
 
@@ -243,10 +288,37 @@ func run() error {
 		if sqlStore != nil {
 			_ = sqlStore.Close()
 		}
+		if useSocket {
+			_ = os.Remove(cfg.Server.Socket)
+		}
 		return nil
 	case err := <-errCh:
 		return err
 	}
+}
+
+// listenUnix binds a unix domain socket at path, removing any stale socket
+// file from a previous crash. Refuses to remove non-socket files so we don't
+// clobber data by accident.
+func listenUnix(path string, mode os.FileMode) (net.Listener, error) {
+	if fi, err := os.Stat(path); err == nil {
+		if fi.Mode()&os.ModeSocket == 0 {
+			return nil, fmt.Errorf("%s exists and is not a socket — refusing to remove", path)
+		}
+		if err := os.Remove(path); err != nil {
+			return nil, fmt.Errorf("remove stale socket: %w", err)
+		}
+	}
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(path, mode); err != nil {
+		_ = l.Close()
+		_ = os.Remove(path)
+		return nil, fmt.Errorf("chmod socket: %w", err)
+	}
+	return l, nil
 }
 
 // readOIDCConfig reads REVERB_OIDC_* env vars. Returns (cfg, false) when the
