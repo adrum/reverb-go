@@ -22,6 +22,14 @@ import (
 	"github.com/laravel/reverb-go/internal/server"
 )
 
+// Build metadata injected by goreleaser via -ldflags="-X main.version=... ".
+// Dev builds keep the defaults.
+var (
+	version = "dev"
+	commit  = "none"
+	date    = "unknown"
+)
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
@@ -45,6 +53,7 @@ func run() error {
 		adminPrefix    string
 		adminDisabled  bool
 		inspectorOn    bool
+		showVersion    bool
 		verbose        bool
 	)
 	flag.StringVar(&host, "host", "", "bind host (overrides config)")
@@ -64,8 +73,14 @@ func run() error {
 	flag.StringVar(&adminPrefix, "admin-prefix", "/_reverb", "URL prefix for admin UI")
 	flag.BoolVar(&adminDisabled, "admin-disabled", false, "disable admin UI completely")
 	flag.BoolVar(&inspectorOn, "inspector", false, "enable the live broadcast inspector (feature flag)")
+	flag.BoolVar(&showVersion, "version", false, "print version and exit")
 	flag.BoolVar(&verbose, "v", false, "verbose logging")
 	flag.Parse()
+
+	if showVersion {
+		fmt.Printf("reverb-go %s (commit %s, built %s)\n", version, commit, date)
+		return nil
+	}
 
 	// Env fallback for flag-only options. Flag values take precedence when set.
 	if dbDSN == "" {

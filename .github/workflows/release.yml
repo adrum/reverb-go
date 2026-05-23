@@ -1,0 +1,46 @@
+name: release
+
+# Fires when a version tag is pushed:
+#   git tag v0.1.0 && git push origin v0.1.0
+#
+# GoReleaser builds the cross-compiled archives, attaches them to a GitHub
+# Release with checksums + changelog, then commits an updated formula to
+# adrum/homebrew-tap so `brew upgrade adrum/tap/reverb-go` works.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write   # create the GitHub Release + upload assets
+
+jobs:
+  goreleaser:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: golang
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # GoReleaser computes the changelog from git history.
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+          cache-dependency-path: golang/go.sum
+
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: '~> v2'
+          args: release --clean
+          workdir: golang
+        env:
+          # GITHUB_TOKEN scopes to THIS repo — used for the release itself.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Separate fine-grained PAT with write access to adrum/homebrew-tap.
+          # Create at https://github.com/settings/tokens?type=beta and save as
+          # a repo secret named HOMEBREW_TAP_GITHUB_TOKEN.
+          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}

@@ -23,6 +23,15 @@ specific knobs to flip — see [Going to production](#going-to-production).
 The 30-second path. Local-dev defaults assume you're working on `*.test`,
 `localhost`, or `127.0.0.1` and trust everyone who can reach the port.
 
+### With Homebrew (macOS, Linux)
+
+```bash
+brew install adrum/tap/reverb-go
+```
+
+Tap repo: <https://github.com/adrum/homebrew-tap>. The formula is auto-updated
+by GoReleaser on every `v*` tag.
+
 ### With Docker
 
 ```bash
@@ -31,7 +40,7 @@ docker run --rm \
   -e REVERB_APP_KEY=local-key \
   -e REVERB_APP_SECRET=local-secret \
   -p 8080:8080 \
-  ghcr.io/laravel/reverb-go:latest
+  ghcr.io/adrum/reverb-go:latest
 ```
 
 (Or `docker build -t reverb-go . && docker run …` against this repo until
@@ -365,6 +374,7 @@ so existing Reverb deployments can drop these straight in.
 --admin-prefix <prefix>   Admin UI URL prefix (default /_reverb)
 --admin-disabled          Disable admin UI completely
 --inspector               Enable live broadcast inspector (feature flag)
+--version                 Print version and exit
 -v                        Verbose logging
 ```
 

@@ -15,6 +15,9 @@ reverb-linux-*
 reverb-darwin-*
 reverb-windows-*
 
+# Goreleaser output
+dist/
+
 # Editor / OS
 .DS_Store
 .idea/

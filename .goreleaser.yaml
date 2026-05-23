@@ -1,0 +1,85 @@
+# GoReleaser config — cross-compile, package, publish, update tap.
+# Run `goreleaser release --clean` locally on a tag to dry-run; CI does it
+# for real via .github/workflows/release.yml when a v* tag is pushed.
+
+version: 2
+
+project_name: reverb-go
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: reverb
+    main: ./cmd/reverb
+    binary: reverb
+    env:
+      - CGO_ENABLED=0   # pure-Go deps; produces static binaries
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X main.version={{.Version}}
+      - -X main.commit={{.Commit}}
+      - -X main.date={{.Date}}
+    goos:
+      - linux
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+
+archives:
+  - id: default
+    formats: [tar.gz]
+    name_template: >-
+      {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_
+      {{- if eq .Arch "amd64" }}x86_64
+      {{- else }}{{ .Arch }}{{ end }}
+    files:
+      - README.md
+      - LICENSE*
+      - .env.example
+
+checksum:
+  name_template: checksums.txt
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-dev+{{ .ShortCommit }}"
+
+changelog:
+  sort: asc
+  groups:
+    - title: Features
+      regexp: "^feat[(:]"
+    - title: Fixes
+      regexp: "^fix[(:]"
+    - title: Other
+      order: 999
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+      - "merge conflict"
+
+brews:
+  - name: reverb-go
+    repository:
+      owner: adrum
+      name: homebrew-tap
+      branch: main
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    directory: Formula
+    homepage: https://github.com/adrum/reverb-go
+    description: Drop-in Go alternative to Laravel Reverb with a built-in admin UI.
+    license: MIT
+    commit_author:
+      name: goreleaser-bot
+      email: bot@goreleaser.com
+    commit_msg_template: "chore(formula): reverb-go {{ .Tag }}"
+    install: |
+      bin.install "reverb"
+    test: |
+      assert_match "reverb-go", shell_output("#{bin}/reverb --version")
