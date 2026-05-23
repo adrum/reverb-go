@@ -1,0 +1,223 @@
+package server
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/laravel/reverb-go/internal/apps"
+	"github.com/laravel/reverb-go/internal/pusher"
+)
+
+// WSServer accepts WebSocket connections at `/app/{key}` and dispatches Pusher
+// protocol messages.
+type WSServer struct {
+	Apps     apps.Store
+	Handler  *pusher.Handler
+	Channels *pusher.ChannelManager
+	Registry *pusher.Registry
+	Metrics  *pusher.Metrics // optional
+	Path     string          // optional URL prefix (matches Reverb's path config)
+	Log      *slog.Logger
+}
+
+// HTTPHandler returns the http.Handler that performs WebSocket upgrades on
+// the `/app/{key}` route. It strips s.Path from incoming request paths.
+func (s *WSServer) HTTPHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := stripPrefix(r.URL.Path, s.Path)
+		if !strings.HasPrefix(path, "/app/") {
+			http.NotFound(w, r)
+			return
+		}
+		key := strings.TrimPrefix(path, "/app/")
+		if i := strings.Index(key, "/"); i >= 0 {
+			key = key[:i]
+		}
+		app, err := s.Apps.FindByKey(key)
+		if err != nil {
+			http.Error(w, "invalid application", http.StatusUnauthorized)
+			return
+		}
+		if !originAllowed(r.Header.Get("Origin"), app.AllowedOrigins) {
+			http.Error(w, "origin not allowed", http.StatusForbidden)
+			return
+		}
+		if app.HasMaxConnectionLimit() && s.Registry.Count(app.ID) >= *app.MaxConnections {
+			http.Error(w, "connection limit exceeded", http.StatusServiceUnavailable)
+			return
+		}
+
+		ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+			InsecureSkipVerify: true, // origin already validated above
+		})
+		if err != nil {
+			s.Log.Warn("ws accept failed", "err", err)
+			return
+		}
+		s.serve(r.Context(), ws, app, r.Header.Get("Origin"))
+	})
+}
+
+func (s *WSServer) serve(ctx context.Context, ws *websocket.Conn, app *apps.Application, origin string) {
+	conn := newWSConnection(ctx, ws, app, origin, s.Metrics)
+	s.Registry.Add(conn)
+	defer func() {
+		broadcasts := s.Channels.UnsubscribeAll(app.ID, conn)
+		for _, b := range broadcasts {
+			b.Channel.Broadcast(b.Message, b.Except)
+		}
+		s.Registry.Remove(conn)
+		conn.Disconnect()
+	}()
+
+	s.Handler.Acknowledge(conn)
+
+	// Per-app limits.
+	if app.MaxMessageSize > 0 {
+		ws.SetReadLimit(int64(app.MaxMessageSize))
+	}
+
+	// Activity timeout / ping loop. Reverb sends a `pusher:ping` and expects
+	// a `pusher:pong` (or any message) within `activity_timeout` seconds.
+	pingInterval := time.Duration(app.PingInterval) * time.Second
+	if pingInterval <= 0 {
+		pingInterval = 60 * time.Second
+	}
+	timeout := time.Duration(app.ActivityTimeout) * time.Second
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+
+	pingTicker := time.NewTicker(pingInterval)
+	defer pingTicker.Stop()
+
+	rl := pusher.NewRateLimitedConnection(conn)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			_, data, err := ws.Read(conn.ctx)
+			if err != nil {
+				return
+			}
+			conn.Touch()
+			if s.Metrics != nil {
+				s.Metrics.MessageReceived()
+			}
+			if allowed, terminate := rl.Check(); !allowed {
+				conn.Send(`{"event":"pusher:error","data":"{\"code\":4301,\"message\":\"Rate limit exceeded\"}"}`)
+				if terminate {
+					return
+				}
+				continue
+			}
+			s.Handler.Handle(conn, data)
+		}
+	}()
+
+	for {
+		select {
+		case <-done:
+			return
+		case <-pingTicker.C:
+			conn.Send(`{"event":"pusher:ping","data":"{}"}`)
+		case <-time.After(time.Second):
+			if time.Since(conn.LastSeen()) > pingInterval+timeout {
+				s.Log.Debug("connection idle, closing", "socket", conn.ID())
+				return
+			}
+		}
+	}
+}
+
+func stripPrefix(path, prefix string) string {
+	if prefix == "" {
+		return path
+	}
+	prefix = "/" + strings.Trim(prefix, "/")
+	if strings.HasPrefix(path, prefix) {
+		return path[len(prefix):]
+	}
+	return path
+}
+
+// localDevOrigins are the hostnames a Valet/Herd-style local-dev tool should
+// trust by default: any *.test, *.localhost, and the loopback addresses.
+// Applied only when an app has no explicit AllowedOrigins set.
+var localDevOrigins = []string{
+	"*.test", "*.localhost",
+	"localhost", "127.0.0.1", "[::1]",
+}
+
+// originAllowed enforces the per-app origin allowlist with proper wildcard
+// semantics. Patterns:
+//
+//	"*"                  — match anything (use sparingly in production)
+//	"example.com"        — exact host match (no substring matching)
+//	"*.example.com"      — match foo.example.com and any deeper subdomain
+//	"https://example.com" — full-origin match (scheme + host)
+//
+// When `allowed` is empty, the local-dev defaults apply. Non-browser clients
+// that omit Origin entirely are always allowed (Pusher CLI clients, server
+// libraries, curl).
+func originAllowed(origin string, allowed []string) bool {
+	if origin == "" {
+		return true
+	}
+	if len(allowed) == 0 {
+		allowed = localDevOrigins
+	}
+	host := hostFromOrigin(origin)
+	for _, a := range allowed {
+		if matchOrigin(a, origin, host) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchOrigin(pattern, origin, host string) bool {
+	if pattern == "*" {
+		return true
+	}
+	// Full-origin pattern with scheme.
+	if strings.Contains(pattern, "://") {
+		return strings.EqualFold(pattern, origin)
+	}
+	// Wildcard subdomain pattern.
+	if strings.HasPrefix(pattern, "*.") {
+		suffix := pattern[1:] // ".example.com"
+		// foo.example.com matches; "example.com" alone does NOT (per CORS norms,
+		// *.example.com means a non-empty subdomain).
+		return len(host) > len(suffix) && strings.HasSuffix(strings.ToLower(host), strings.ToLower(suffix))
+	}
+	// Bare host pattern — exact match only (no substring).
+	return strings.EqualFold(pattern, host)
+}
+
+// hostFromOrigin strips scheme + port from an Origin header value, returning
+// just the hostname (lowercased). "https://Foo.Test:8443" → "foo.test".
+func hostFromOrigin(origin string) string {
+	s := origin
+	if i := strings.Index(s, "://"); i >= 0 {
+		s = s[i+3:]
+	}
+	// Strip path if any (Origin shouldn't have one, but be defensive).
+	if i := strings.IndexByte(s, '/'); i >= 0 {
+		s = s[:i]
+	}
+	// Handle bracketed IPv6: [::1]:8080
+	if strings.HasPrefix(s, "[") {
+		if end := strings.IndexByte(s, ']'); end >= 0 {
+			return strings.ToLower(s[:end+1])
+		}
+	}
+	if i := strings.LastIndexByte(s, ':'); i >= 0 {
+		s = s[:i]
+	}
+	return strings.ToLower(s)
+}
