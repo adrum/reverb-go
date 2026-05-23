@@ -1,0 +1,39 @@
+{{define "content"}}
+<hgroup>
+  <h2>Inspector</h2>
+  <p>Live broadcast tap. Every message delivered to a channel is mirrored here.</p>
+</hgroup>
+
+<div class="grid">
+  <label>Filter by channel prefix <input id="filter" placeholder="e.g. private-"></label>
+  <label><input type="checkbox" id="paused"> pause</label>
+  <button id="clear" class="secondary">clear</button>
+</div>
+
+<table role="grid" id="events">
+  <thead><tr><th>time</th><th>app</th><th>channel</th><th>message</th></tr></thead>
+  <tbody></tbody>
+</table>
+
+<script>
+(function(){
+  const tbody = document.querySelector("#events tbody");
+  const filter = document.querySelector("#filter");
+  const paused = document.querySelector("#paused");
+  document.querySelector("#clear").onclick = () => tbody.innerHTML = "";
+
+  const src = new EventSource("{{.Prefix}}/inspector/stream");
+  src.onmessage = (e) => {
+    if (paused.checked) return;
+    const ev = JSON.parse(e.data);
+    if (filter.value && !ev.channel.startsWith(filter.value)) return;
+    const tr = document.createElement("tr");
+    const t = new Date(ev.t).toLocaleTimeString();
+    tr.innerHTML = `<td><small>${t}</small></td><td>${ev.app_id}</td><td><code>${ev.channel}</code></td><td><code>${escapeHTML(ev.message)}</code></td>`;
+    tbody.prepend(tr);
+    while (tbody.children.length > 200) tbody.lastChild.remove();
+  };
+  function escapeHTML(s){ return s.replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c])); }
+})();
+</script>
+{{end}}

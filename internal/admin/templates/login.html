@@ -1,0 +1,23 @@
+{{define "content"}}
+<article class="login">
+  <hgroup>
+    <h2>reverb-go admin</h2>
+    <p>Sign in to continue</p>
+  </hgroup>
+  {{if .Error}}<small class="error">{{.Error}}</small>{{end}}
+
+  {{if eq .AuthMode "oidc"}}
+    <a href="{{.Prefix}}/oidc/login{{if .Next}}?next={{.Next}}{{end}}" role="button">
+      Sign in with single sign-on
+    </a>
+    <small>You'll be redirected to your identity provider.</small>
+  {{else}}
+    <form method="post">
+      <label>User <input name="user" autofocus required></label>
+      <label>Password <input name="password" type="password" required></label>
+      <input type="hidden" name="next" value="{{.Next}}">
+      <button type="submit">Sign in</button>
+    </form>
+  {{end}}
+</article>
+{{end}}

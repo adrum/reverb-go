@@ -1,0 +1,22 @@
+{{define "content"}}
+<hgroup>
+  <h2>Channels</h2>
+  <p>All active channels across all apps.</p>
+</hgroup>
+
+<table role="grid">
+  <thead><tr><th>App</th><th>Channel</th><th>Subscribers</th><th>Type</th></tr></thead>
+  <tbody>
+  {{range .Channels}}
+    <tr>
+      <td>{{.AppID}}</td>
+      <td><code>{{.Name}}</code></td>
+      <td>{{.SubscriberCount}}</td>
+      <td>{{.Type}}</td>
+    </tr>
+  {{else}}
+    <tr><td colspan="4"><em>no active channels</em></td></tr>
+  {{end}}
+  </tbody>
+</table>
+{{end}}

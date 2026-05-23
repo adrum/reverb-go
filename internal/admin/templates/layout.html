@@ -1,0 +1,33 @@
+{{define "layout"}}<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{{.Title}} — reverb-go admin</title>
+  <link rel="stylesheet" href="{{.Prefix}}/static/pico.min.css">
+  <link rel="stylesheet" href="{{.Prefix}}/static/app.css">
+  <script src="{{.Prefix}}/static/htmx.min.js" defer></script>
+</head>
+<body>
+<header class="container-fluid topbar">
+  <nav>
+    <ul>
+      <li><strong>reverb-go</strong></li>
+    </ul>
+    <ul>
+      <li><a href="{{.Prefix}}/">Dashboard</a></li>
+      <li><a href="{{.Prefix}}/apps">Apps</a></li>
+      <li><a href="{{.Prefix}}/channels">Channels</a></li>
+      <li><a href="{{.Prefix}}/connections">Connections</a></li>
+      {{if .InspectorOn}}<li><a href="{{.Prefix}}/inspector">Inspector</a></li>{{end}}
+      {{if .AuditOn}}<li><a href="{{.Prefix}}/audit">Audit</a></li>{{end}}
+      {{if .AuthOn}}<li><a href="{{.Prefix}}/logout">Logout</a></li>{{end}}
+    </ul>
+  </nav>
+  {{if not .AuthOn}}<small class="warn">running in open-access mode (no admin user/password configured)</small>{{end}}
+</header>
+<main class="container">
+  {{template "content" .}}
+</main>
+</body>
+</html>{{end}}

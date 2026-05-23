@@ -1,0 +1,24 @@
+{{define "content"}}
+<hgroup>
+  <h2>Audit log</h2>
+  <p>Recent admin actions, newest first. Persisted in the configured database.</p>
+</hgroup>
+
+<table role="grid">
+  <thead><tr><th>Time</th><th>Subject</th><th>Action</th><th>Target</th><th>IP</th><th>Note</th></tr></thead>
+  <tbody>
+  {{range .Events}}
+    <tr>
+      <td><small>{{.Time.Format "2006-01-02 15:04:05"}}</small></td>
+      <td>{{.Subject}}</td>
+      <td><code>{{.Action}}</code></td>
+      <td>{{.Target}}</td>
+      <td><small>{{.IP}}</small></td>
+      <td><small>{{.Note}}</small></td>
+    </tr>
+  {{else}}
+    <tr><td colspan="6"><em>no audit events yet</em></td></tr>
+  {{end}}
+  </tbody>
+</table>
+{{end}}

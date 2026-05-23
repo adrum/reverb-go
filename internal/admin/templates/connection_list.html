@@ -1,0 +1,35 @@
+{{define "content"}}
+<hgroup>
+  <h2>Connections — individual sessions</h2>
+  <p><a href="{{.Prefix}}/connections">← back to summary</a></p>
+</hgroup>
+
+<table role="grid">
+  <thead><tr>
+    <th>Socket</th><th>App</th><th>Origin</th>
+    <th>Connected</th><th>Idle</th><th>Channels</th><th></th>
+  </tr></thead>
+  <tbody>
+  {{range .Rows}}
+    <tr>
+      <td><code>{{.SocketID}}</code></td>
+      <td>{{.AppID}}</td>
+      <td>{{.Origin}}</td>
+      <td><small>{{.ConnectedAt.Format "15:04:05"}}</small></td>
+      <td><small>{{since .LastSeen}}</small></td>
+      <td>{{range .Channels}}<code>{{.}}</code> {{end}}</td>
+      <td>
+        <form method="post" action="{{$.Prefix}}/connections/kick" style="display:inline" onsubmit="return confirm('Kick {{.SocketID}}?');">
+          <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+          <input type="hidden" name="app_id" value="{{.AppID}}">
+          <input type="hidden" name="socket_id" value="{{.SocketID}}">
+          <button type="submit" class="link">kick</button>
+        </form>
+      </td>
+    </tr>
+  {{else}}
+    <tr><td colspan="7"><em>no active connections</em></td></tr>
+  {{end}}
+  </tbody>
+</table>
+{{end}}

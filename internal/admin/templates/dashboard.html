@@ -1,0 +1,62 @@
+{{define "content"}}
+<hgroup>
+  <h2>Dashboard</h2>
+  <p>Live metrics. Auto-refreshes every 2s.</p>
+</hgroup>
+
+<section class="grid">
+  <article>
+    <header>Open connections</header>
+    <div class="big">{{.OpenConns}}</div>
+  </article>
+  <article>
+    <header>Channels</header>
+    <div class="big">{{.ChannelCount}}</div>
+  </article>
+  <article>
+    <header>Apps</header>
+    <div class="big">{{.AppCount}}</div>
+  </article>
+</section>
+
+<section class="grid">
+  <article>
+    <header>Total messages received</header>
+    <div class="big">{{.Snapshot.MessagesReceived}}</div>
+  </article>
+  <article>
+    <header>Total messages sent</header>
+    <div class="big">{{.Snapshot.MessagesSent}}</div>
+  </article>
+  <article>
+    <header>Broadcasts dispatched</header>
+    <div class="big">{{.Snapshot.BroadcastsFanOut}}</div>
+  </article>
+</section>
+
+<article>
+  <header>Activity (last {{len .Snapshot.Samples}}s)</header>
+  <div id="sparkline" hx-get="{{.Prefix}}/dashboard/sparkline" hx-trigger="every 2s" hx-swap="innerHTML">
+    {{template "sparkline" .Snapshot}}
+  </div>
+</article>
+
+<small>uptime: {{.Uptime}}</small>
+{{end}}
+
+{{define "sparkline"}}
+<table>
+  <thead><tr><th>time</th><th>open</th><th>in/s</th><th>out/s</th><th>broadcasts/s</th></tr></thead>
+  <tbody>
+  {{range $i, $s := .Samples}}{{if lt $i 30}}
+    <tr>
+      <td><small>{{$s.Timestamp.Format "15:04:05"}}</small></td>
+      <td>{{$s.ConnectionsOpen}}</td>
+      <td>{{$s.MessagesReceived}}</td>
+      <td>{{$s.MessagesSent}}</td>
+      <td>{{$s.BroadcastsFanOut}}</td>
+    </tr>
+  {{end}}{{end}}
+  </tbody>
+</table>
+{{end}}

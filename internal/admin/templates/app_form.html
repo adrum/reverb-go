@@ -1,0 +1,61 @@
+{{define "content"}}
+<hgroup>
+  <h2>{{if .IsNew}}New app{{else}}Edit {{.App.ID}}{{end}}</h2>
+  <p>Fields match Laravel Reverb's <code>config/reverb.php</code> shape.</p>
+</hgroup>
+
+{{if .Error}}<article class="error">{{.Error}}</article>{{end}}
+
+<form method="post" action="{{.Action}}">
+  <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+  <label>App ID
+    <input name="app_id" value="{{.App.ID}}" {{if not .IsNew}}readonly{{end}} required>
+  </label>
+  <label>Key
+    <input name="key" value="{{.App.Key}}" required>
+  </label>
+  <label>Secret
+    <input name="secret" value="{{.App.Secret}}" required>
+  </label>
+  <div class="grid">
+    <label>Ping interval (s)
+      <input type="number" name="ping_interval" value="{{or .App.PingInterval 60}}">
+    </label>
+    <label>Activity timeout (s)
+      <input type="number" name="activity_timeout" value="{{or .App.ActivityTimeout 30}}">
+    </label>
+    <label>Max message size
+      <input type="number" name="max_message_size" value="{{or .App.MaxMessageSize 10000}}">
+    </label>
+  </div>
+  <label>Allowed origins (one per line)
+    <textarea name="allowed_origins" rows="3">{{range .App.AllowedOrigins}}{{.}}
+{{end}}</textarea>
+  </label>
+  <label>Max connections (blank = unlimited)
+    <input type="number" name="max_connections" value="{{if .App.MaxConnections}}{{.App.MaxConnections}}{{end}}">
+  </label>
+  <label>Accept client events from
+    <select name="accept_client_events_from">
+      {{$v := or .App.AcceptClientEventsFrom "members"}}
+      <option value="all" {{if eq $v "all"}}selected{{end}}>all</option>
+      <option value="members" {{if eq $v "members"}}selected{{end}}>members</option>
+      <option value="none" {{if eq $v "none"}}selected{{end}}>none</option>
+    </select>
+  </label>
+
+  <fieldset>
+    <legend>Rate limiting</legend>
+    {{$rl := .App.RateLimiting}}
+    <label><input type="checkbox" name="rl_enabled" {{if and $rl $rl.Enabled}}checked{{end}}> enabled</label>
+    <div class="grid">
+      <label>Max attempts <input type="number" name="rl_max_attempts" value="{{if $rl}}{{$rl.MaxAttempts}}{{else}}60{{end}}"></label>
+      <label>Decay (s)  <input type="number" name="rl_decay_seconds" value="{{if $rl}}{{$rl.DecaySeconds}}{{else}}60{{end}}"></label>
+      <label><input type="checkbox" name="rl_terminate" {{if and $rl $rl.TerminateOnLimit}}checked{{end}}> terminate on limit</label>
+    </div>
+  </fieldset>
+
+  <button type="submit">Save</button>
+  <a href="{{.Prefix}}/apps" role="button" class="secondary">Cancel</a>
+</form>
+{{end}}

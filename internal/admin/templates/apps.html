@@ -1,0 +1,32 @@
+{{define "content"}}
+<hgroup>
+  <h2>Apps</h2>
+  <p>Read-only entries are loaded from config. Editable entries live in the database.</p>
+</hgroup>
+
+<a href="{{.Prefix}}/apps/new" role="button">+ New app</a>
+
+<table role="grid">
+  <thead><tr><th>ID</th><th>Key</th><th>Source</th><th>Connections</th><th>Channels</th><th></th></tr></thead>
+  <tbody>
+  {{range .Apps}}
+    <tr>
+      <td><a href="{{$.Prefix}}/apps/{{.App.ID}}">{{.App.ID}}</a></td>
+      <td><code>{{.App.Key}}</code></td>
+      <td>{{if .App.IsConfigBacked}}<small>config (read-only)</small>{{else}}<small>db</small>{{end}}</td>
+      <td>{{.Connections}}</td>
+      <td>{{.Channels}}</td>
+      <td>
+        {{if not .App.IsConfigBacked}}
+          <a href="{{$.Prefix}}/apps/{{.App.ID}}/edit">edit</a> ·
+          <form method="post" action="{{$.Prefix}}/apps/{{.App.ID}}/delete" style="display:inline" onsubmit="return confirm('Delete {{.App.ID}}?');">
+            <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+            <button type="submit" class="link">delete</button>
+          </form>
+        {{end}}
+      </td>
+    </tr>
+  {{end}}
+  </tbody>
+</table>
+{{end}}
