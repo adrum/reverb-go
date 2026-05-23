@@ -1,0 +1,12 @@
+{
+  "name": "pusher-js-smoke",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Smoke test: real pusher-js client against a running reverb-go instance",
+  "scripts": {
+    "start": "node smoke.js"
+  },
+  "dependencies": {
+    "pusher-js": "^8.4.0"
+  }
+}

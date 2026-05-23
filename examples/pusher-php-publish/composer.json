@@ -1,0 +1,7 @@
+{
+    "name": "reverb-go/php-publish-smoke",
+    "description": "Smoke test: publish to reverb-go via pusher-php-server (the same library Laravel's broadcaster uses).",
+    "require": {
+        "pusher/pusher-php-server": "^7.2"
+    }
+}
