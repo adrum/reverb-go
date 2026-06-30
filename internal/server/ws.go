@@ -95,6 +95,21 @@ func (s *WSServer) serve(ctx context.Context, ws *websocket.Conn, app *apps.Appl
 	pingTicker := time.NewTicker(pingInterval)
 	defer pingTicker.Stop()
 
+	// Poll for idle connections on a dedicated ticker rather than a time.After
+	// recreated inside the select. When the poll period equals pingInterval the
+	// two timers fire together and select picks between them 50/50, starving the
+	// idle check and delaying pruning unpredictably. Polling at a fraction of
+	// pingInterval (capped at 1s) keeps detection prompt and deterministic.
+	idlePoll := pingInterval / 4
+	if idlePoll > time.Second {
+		idlePoll = time.Second
+	}
+	if idlePoll < 50*time.Millisecond {
+		idlePoll = 50 * time.Millisecond
+	}
+	idleTicker := time.NewTicker(idlePoll)
+	defer idleTicker.Stop()
+
 	rl := pusher.NewRateLimitedConnection(conn)
 	done := make(chan struct{})
 	go func() {
@@ -125,7 +140,7 @@ func (s *WSServer) serve(ctx context.Context, ws *websocket.Conn, app *apps.Appl
 			return
 		case <-pingTicker.C:
 			conn.Send(`{"event":"pusher:ping","data":"{}"}`)
-		case <-time.After(time.Second):
+		case <-idleTicker.C:
 			if time.Since(conn.LastSeen()) > pingInterval+timeout {
 				s.Log.Debug("connection idle, closing", "socket", conn.ID())
 				return
