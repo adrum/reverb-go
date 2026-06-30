@@ -103,8 +103,8 @@ workflow:
   artifacts:
     when: always
     expire_in: 1 hour
-    paths:
-      - dump.lsif
+    # Declared only as the lsif report — also listing it under `paths:` makes
+    # the runner upload the same file twice and GitLab rejects the duplicate.
     reports:
       lsif: dump.lsif
   before_script:
