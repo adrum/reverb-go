@@ -92,11 +92,14 @@ func TestCSRF_OpenModeNoOps(t *testing.T) {
 	defer srv.Close()
 
 	client := &http.Client{CheckRedirect: noRedirect}
-	resp, _ := client.PostForm(srv.URL+"/_reverb/apps/new", url.Values{
+	resp, err := client.PostForm(srv.URL+"/_reverb/apps/new", url.Values{
 		"app_id": {"open-mode-app"}, "key": {"k"}, "secret": {"s"},
 		"ping_interval": {"60"}, "activity_timeout": {"30"}, "max_message_size": {"10000"},
 		"accept_client_events_from": {"members"}, "allowed_origins": {"*"},
 	})
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("open mode should not require csrf; got %d", resp.StatusCode)
