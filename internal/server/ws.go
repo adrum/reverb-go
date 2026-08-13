@@ -89,15 +89,21 @@ func (s *WSServer) serve(ctx context.Context, ws *websocket.Conn, app *apps.Appl
 	// the tap), so the deferred read below needs no synchronisation.
 	closeReason := "client closed connection"
 	defer func() {
+		// Emitted first, before the teardown it describes. conn.Disconnect()
+		// blocks on the close handshake — up to five seconds when the peer has
+		// stopped reading — and Emit stamps its own timestamp, so tapping after
+		// the close would report the disconnect both late and at the wrong time.
+		// It also puts the cause ahead of its effects: the presence
+		// member_removed frames below are a consequence of this disconnect.
+		s.Tap.Emit(pusher.TapEvent{
+			Kind: pusher.TapDisconnect, AppID: app.ID, SocketID: conn.ID(), Detail: closeReason,
+		})
 		broadcasts := s.Channels.UnsubscribeAll(app.ID, conn)
 		for _, b := range broadcasts {
 			b.Channel.Broadcast(b.Message, b.Except)
 		}
 		s.Registry.Remove(conn)
 		conn.Disconnect()
-		s.Tap.Emit(pusher.TapEvent{
-			Kind: pusher.TapDisconnect, AppID: app.ID, SocketID: conn.ID(), Detail: closeReason,
-		})
 	}()
 
 	s.Handler.Acknowledge(conn)
