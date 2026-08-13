@@ -2,11 +2,13 @@ package admin
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 // apiCall issues a request against the JSON API. token != "" sends a bearer
@@ -416,6 +418,61 @@ func TestAPI_CookieMutationRequiresCSRF(t *testing.T) {
 	defer resp2.Body.Close()
 	if resp2.StatusCode != http.StatusCreated {
 		t.Fatalf("status = %d, want 201 with a valid CSRF token", resp2.StatusCode)
+	}
+}
+
+// The HTML page's stream is cookie-gated and redirects; the API alias must
+// work with a bearer token so scripts can tail events.
+func TestAPI_EventsStreamAcceptsBearerToken(t *testing.T) {
+	s, srv, _ := newTestServer(t, "admin", "hunter2", true)
+	defer srv.Close()
+	s.Auth.APIToken = "tok"
+
+	// Baseline: the HTML route bounces a bearer-only caller to the login page.
+	htmlReq, _ := http.NewRequest("GET", srv.URL+"/_reverb/inspector/stream", nil)
+	htmlReq.Header.Set("Authorization", "Bearer tok")
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	htmlResp, err := noRedirect.Do(htmlReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = htmlResp.Body.Close()
+	if htmlResp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("HTML stream status = %d, want 303 for a bearer-only caller", htmlResp.StatusCode)
+	}
+
+	// The API alias streams instead of redirecting.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", srv.URL+"/_reverb/api/events", nil)
+	req.Header.Set("Authorization", "Bearer tok")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("stream request: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
+		t.Fatalf("content-type = %q, want text/event-stream", ct)
+	}
+}
+
+// Without --inspector there is no tap, so the alias must not exist.
+func TestAPI_EventsStreamAbsentWithoutInspector(t *testing.T) {
+	s, srv, _ := newTestServer(t, "", "", false) // withInspector = false
+	defer srv.Close()
+	s.Auth.APIToken = "tok"
+
+	resp, body := apiCall(t, srv.URL, "GET", "/events", "tok", nil)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404 when the inspector is off", resp.StatusCode)
+	}
+	if body["error"] == nil {
+		t.Fatalf("want a JSON error body, got %v", body)
 	}
 }
 

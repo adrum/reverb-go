@@ -47,6 +47,16 @@ func (s *Server) mountAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+p+"/metrics", s.apiMetrics)
 	mux.HandleFunc("GET "+p+"/audit", s.apiAudit)
 
+	// The inspector stream is reachable at two paths on purpose. The HTML page
+	// keeps using {prefix}/inspector/stream, which is cookie-gated like the rest
+	// of the UI; scripts use this one, which accepts a bearer token. Serving the
+	// same handler under both is what lets an API token stream events without
+	// breaking the page in open-mode-plus-token setups, where the browser has no
+	// token to send.
+	if s.Tap != nil {
+		mux.HandleFunc("GET "+p+"/events", s.handleInspectorStream)
+	}
+
 	// Anything else under /api is a 404 as JSON, not as the HTML dashboard.
 	mux.HandleFunc(p+"/", func(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "no such endpoint: "+r.Method+" "+r.URL.Path)
