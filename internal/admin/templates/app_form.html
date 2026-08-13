@@ -1,61 +1,121 @@
 {{define "content"}}
-<hgroup>
-  <h2>{{if .IsNew}}New app{{else}}Edit {{.App.ID}}{{end}}</h2>
-  <p>Fields match Laravel Reverb's <code>config/reverb.php</code> shape.</p>
-</hgroup>
+<div class="page-head">
+  <h1>{{if .IsNew}}New app{{else}}Edit {{.App.ID}}{{end}}</h1>
+  <p>These fields mirror an entry in Laravel's <code>config/reverb.php</code>, so values copy across directly.</p>
+</div>
 
-{{if .Error}}<article class="error">{{.Error}}</article>{{end}}
+{{if .Error}}<div class="error">{{.Error}}</div>{{end}}
 
 <form method="post" action="{{.Action}}">
   <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-  <label>App ID
-    <input name="app_id" value="{{.App.ID}}" {{if not .IsNew}}readonly{{end}} required>
-  </label>
-  <label>Key
-    <input name="key" value="{{.App.Key}}" required>
-  </label>
-  <label>Secret
-    <input name="secret" value="{{.App.Secret}}" required>
-  </label>
-  <div class="grid">
-    <label>Ping interval (s)
-      <input type="number" name="ping_interval" value="{{or .App.PingInterval 60}}">
-    </label>
-    <label>Activity timeout (s)
-      <input type="number" name="activity_timeout" value="{{or .App.ActivityTimeout 30}}">
-    </label>
-    <label>Max message size
-      <input type="number" name="max_message_size" value="{{or .App.MaxMessageSize 10000}}">
-    </label>
-  </div>
-  <label>Allowed origins (one per line)
-    <textarea name="allowed_origins" rows="3">{{range .App.AllowedOrigins}}{{.}}
-{{end}}</textarea>
-  </label>
-  <label>Max connections (blank = unlimited)
-    <input type="number" name="max_connections" value="{{if .App.MaxConnections}}{{.App.MaxConnections}}{{end}}">
-  </label>
-  <label>Accept client events from
-    <select name="accept_client_events_from">
-      {{$v := or .App.AcceptClientEventsFrom "members"}}
-      <option value="all" {{if eq $v "all"}}selected{{end}}>all</option>
-      <option value="members" {{if eq $v "members"}}selected{{end}}>members</option>
-      <option value="none" {{if eq $v "none"}}selected{{end}}>none</option>
-    </select>
-  </label>
 
-  <fieldset>
-    <legend>Rate limiting</legend>
-    {{$rl := .App.RateLimiting}}
-    <label><input type="checkbox" name="rl_enabled" {{if and $rl $rl.Enabled}}checked{{end}}> enabled</label>
-    <div class="grid">
-      <label>Max attempts <input type="number" name="rl_max_attempts" value="{{if $rl}}{{$rl.MaxAttempts}}{{else}}60{{end}}"></label>
-      <label>Decay (s)  <input type="number" name="rl_decay_seconds" value="{{if $rl}}{{$rl.DecaySeconds}}{{else}}60{{end}}"></label>
-      <label><input type="checkbox" name="rl_terminate" {{if and $rl $rl.TerminateOnLimit}}checked{{end}}> terminate on limit</label>
+  <article class="panel">
+    <div class="panel-head"><span class="eyebrow">Credentials</span></div>
+    <div class="panel-body">
+      <div class="cols">
+        <label class="field">
+          <span>App ID</span>
+          <input name="app_id" value="{{.App.ID}}" {{if .IsNew}}autofocus placeholder="my-app"{{else}}readonly{{end}} required>
+          <span class="hint">{{if .IsNew}}How you'll recognise this app.{{else}}Fixed once created.{{end}}</span>
+        </label>
+        <label class="field">
+          <span>Key</span>
+          <input name="key" value="{{.App.Key}}" required>
+          <span class="hint">Public. Clients connect with this.</span>
+        </label>
+        <label class="field">
+          <span>Secret</span>
+          <input name="secret" value="{{.App.Secret}}" required>
+          <span class="hint">Signs events and channel auth.</span>
+        </label>
+      </div>
+      {{if .IsNew}}
+        <p class="hint" style="margin:0">
+          Key and secret are generated. Overwrite them if you're matching an existing
+          <code>.env</code>, or <a href="{{.Prefix}}/apps/new">generate a new pair</a>.
+        </p>
+      {{end}}
     </div>
-  </fieldset>
+  </article>
 
-  <button type="submit">Save</button>
-  <a href="{{.Prefix}}/apps" role="button" class="secondary">Cancel</a>
+  <article class="panel">
+    <div class="panel-head"><span class="eyebrow">Connection limits</span></div>
+    <div class="panel-body">
+      <div class="cols">
+        <label class="field">
+          <span>Ping interval</span>
+          <input type="number" name="ping_interval" value="{{or .App.PingInterval 60}}">
+          <span class="hint">Seconds between server pings.</span>
+        </label>
+        <label class="field">
+          <span>Activity timeout</span>
+          <input type="number" name="activity_timeout" value="{{or .App.ActivityTimeout 30}}">
+          <span class="hint">Seconds of silence before a socket is dropped.</span>
+        </label>
+        <label class="field">
+          <span>Max message size</span>
+          <input type="number" name="max_message_size" value="{{or .App.MaxMessageSize 10000}}">
+          <span class="hint">Bytes per client message.</span>
+        </label>
+        <label class="field">
+          <span>Max connections</span>
+          <input type="number" name="max_connections" value="{{if .App.MaxConnections}}{{.App.MaxConnections}}{{end}}" placeholder="unlimited">
+          <span class="hint">Leave blank for no limit.</span>
+        </label>
+      </div>
+      <label class="field">
+        <span>Allowed origins</span>
+        <textarea name="allowed_origins" rows="3" placeholder="*.test">{{range .App.AllowedOrigins}}{{.}}
+{{end}}</textarea>
+        <span class="hint">One per line. Supports <code>*</code>, <code>*.example.com</code>, or a full origin.</span>
+      </label>
+    </div>
+  </article>
+
+  <article class="panel">
+    <div class="panel-head"><span class="eyebrow">Client events</span></div>
+    <div class="panel-body">
+      <label class="field" style="max-width:260px">
+        <span>Accept client events from</span>
+        {{$v := or .App.AcceptClientEventsFrom "members"}}
+        <select name="accept_client_events_from">
+          <option value="members" {{if eq $v "members"}}selected{{end}}>Channel members (default)</option>
+          <option value="all"     {{if eq $v "all"}}selected{{end}}>Any subscriber</option>
+          <option value="none"    {{if eq $v "none"}}selected{{end}}>Nobody — client events off</option>
+        </select>
+        <span class="hint">Sending a client event already requires a private or presence channel the sender has
+        joined, so the first two options behave the same today.</span>
+      </label>
+
+      {{$rl := .App.RateLimiting}}
+      <fieldset>
+        <legend>Rate limiting</legend>
+        <label class="check">
+          <input type="checkbox" name="rl_enabled" {{if and $rl $rl.Enabled}}checked{{end}}>
+          Limit how many messages one connection can send
+        </label>
+        <div class="cols">
+          <label class="field">
+            <span>Max attempts</span>
+            <input type="number" name="rl_max_attempts" value="{{if $rl}}{{$rl.MaxAttempts}}{{else}}60{{end}}">
+          </label>
+          <label class="field">
+            <span>Window</span>
+            <input type="number" name="rl_decay_seconds" value="{{if $rl}}{{$rl.DecaySeconds}}{{else}}60{{end}}">
+            <span class="hint">Seconds.</span>
+          </label>
+        </div>
+        <label class="check">
+          <input type="checkbox" name="rl_terminate" {{if and $rl $rl.TerminateOnLimit}}checked{{end}}>
+          Close the connection when the limit is hit
+        </label>
+      </fieldset>
+    </div>
+  </article>
+
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary">{{if .IsNew}}Create app{{else}}Save changes{{end}}</button>
+    <a class="btn" href="{{.Prefix}}/apps">Cancel</a>
+  </div>
 </form>
 {{end}}

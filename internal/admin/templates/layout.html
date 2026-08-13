@@ -1,33 +1,53 @@
 {{define "layout"}}<!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>{{.Title}} — reverb-go admin</title>
-  <link rel="stylesheet" href="{{.Prefix}}/static/pico.min.css">
+  <meta name="color-scheme" content="light dark">
+  <title>{{.Title}} · reverb-go</title>
   <link rel="stylesheet" href="{{.Prefix}}/static/app.css">
   <script src="{{.Prefix}}/static/htmx.min.js" defer></script>
 </head>
 <body>
-<header class="container-fluid topbar">
-  <nav>
-    <ul>
-      <li><strong>reverb-go</strong></li>
-    </ul>
-    <ul>
-      <li><a href="{{.Prefix}}/">Dashboard</a></li>
-      <li><a href="{{.Prefix}}/apps">Apps</a></li>
-      <li><a href="{{.Prefix}}/channels">Channels</a></li>
-      <li><a href="{{.Prefix}}/connections">Connections</a></li>
-      {{if .InspectorOn}}<li><a href="{{.Prefix}}/inspector">Inspector</a></li>{{end}}
-      {{if .AuditOn}}<li><a href="{{.Prefix}}/audit">Audit</a></li>{{end}}
-      {{if .AuthOn}}<li><a href="{{.Prefix}}/logout">Logout</a></li>{{end}}
-    </ul>
+{{if .Bare}}
+  <div class="login-wrap">{{template "content" .}}</div>
+{{else}}
+<header class="topbar">
+  <a class="brand" href="{{.Prefix}}/">reverb-go</a>
+  <nav class="tabs">
+    <a href="{{.Prefix}}/"            {{if eq .Active "dashboard"}}aria-current="page"{{end}}>Dashboard</a>
+    <a href="{{.Prefix}}/apps"        {{if eq .Active "apps"}}aria-current="page"{{end}}>Apps</a>
+    <a href="{{.Prefix}}/channels"    {{if eq .Active "channels"}}aria-current="page"{{end}}>Channels</a>
+    <a href="{{.Prefix}}/connections" {{if eq .Active "connections"}}aria-current="page"{{end}}>Connections</a>
+    {{if .InspectorOn}}<a href="{{.Prefix}}/inspector" {{if eq .Active "inspector"}}aria-current="page"{{end}}>Inspector</a>{{end}}
+    {{if .AuditOn}}<a href="{{.Prefix}}/audit" {{if eq .Active "audit"}}aria-current="page"{{end}}>Audit</a>{{end}}
   </nav>
-  {{if not .AuthOn}}<small class="warn">running in open-access mode (no admin user/password configured)</small>{{end}}
+  <div class="topbar-end">
+    {{template "status" .Status}}
+    <span title="build version">{{.Version}}</span>
+    {{if .AuthOn}}<a href="{{.Prefix}}/logout">Sign out</a>{{end}}
+  </div>
 </header>
-<main class="container">
+{{if not .AuthOn}}
+<div class="banner">
+  <strong>Open access.</strong>
+  Anyone who can reach this port can read and rotate app secrets. Set
+  <code>REVERB_ADMIN_USER</code> and <code>REVERB_ADMIN_PASSWORD</code> to require a login.
+</div>
+{{end}}
+<main>
   {{template "content" .}}
 </main>
+{{end}}
 </body>
 </html>{{end}}
+
+{{/* Polls itself so the count stays true without reloading the page — a
+     liveness indicator that goes stale is worse than none. */}}
+{{define "status"}}
+<span class="status{{if .Live}} is-live{{end}}"
+      hx-get="{{.Prefix}}/status" hx-trigger="every 3s" hx-swap="outerHTML">
+  <span class="dot{{if .Live}} on{{end}}"></span>
+  {{if .Live}}{{.OpenConns}} connected{{else}}Idle{{end}}
+</span>
+{{end}}

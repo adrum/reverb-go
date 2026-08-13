@@ -1,32 +1,51 @@
 {{define "content"}}
-<hgroup>
-  <h2>Apps</h2>
-  <p>Read-only entries are loaded from config. Editable entries live in the database.</p>
-</hgroup>
+<div class="page-head">
+  <div class="actions"><a class="btn btn-primary" href="{{.Prefix}}/apps/new">New app</a></div>
+  <h1>Apps</h1>
+  <p>Credentials clients connect with. Apps loaded from config are read-only; apps stored in the database can be edited here.</p>
+</div>
 
-<a href="{{.Prefix}}/apps/new" role="button">+ New app</a>
-
-<table role="grid">
-  <thead><tr><th>ID</th><th>Key</th><th>Source</th><th>Connections</th><th>Channels</th><th></th></tr></thead>
-  <tbody>
-  {{range .Apps}}
-    <tr>
-      <td><a href="{{$.Prefix}}/apps/{{.App.ID}}">{{.App.ID}}</a></td>
-      <td><code>{{.App.Key}}</code></td>
-      <td>{{if .App.IsConfigBacked}}<small>config (read-only)</small>{{else}}<small>db</small>{{end}}</td>
-      <td>{{.Connections}}</td>
-      <td>{{.Channels}}</td>
-      <td>
-        {{if not .App.IsConfigBacked}}
-          <a href="{{$.Prefix}}/apps/{{.App.ID}}/edit">edit</a> ·
-          <form method="post" action="{{$.Prefix}}/apps/{{.App.ID}}/delete" style="display:inline" onsubmit="return confirm('Delete {{.App.ID}}?');">
-            <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-            <button type="submit" class="link">delete</button>
-          </form>
-        {{end}}
-      </td>
-    </tr>
-  {{end}}
-  </tbody>
-</table>
+<article class="panel">
+  <div class="scroll-x">
+  <table>
+    <thead>
+      <tr>
+        <th>App ID</th><th>Key</th><th>Source</th>
+        <th>Connections</th><th>Channels</th><th></th>
+      </tr>
+    </thead>
+    <tbody>
+    {{range .Apps}}
+      <tr>
+        <td><a href="{{$.Prefix}}/apps/{{.App.ID}}"><code>{{.App.ID}}</code></a></td>
+        <td><code class="dim">{{.App.Key}}</code></td>
+        <td>
+          {{if .App.IsConfigBacked}}<span class="pill">config</span>
+          {{else}}<span class="pill pill-live">database</span>{{end}}
+        </td>
+        <td class="num">{{.Connections}}</td>
+        <td class="num">{{.Channels}}</td>
+        <td style="text-align:right; white-space:nowrap">
+          {{if not .App.IsConfigBacked}}
+            <a class="btn btn-sm" href="{{$.Prefix}}/apps/{{.App.ID}}/edit">Edit</a>
+            <form method="post" action="{{$.Prefix}}/apps/{{.App.ID}}/delete" style="display:inline"
+                  onsubmit="return confirm('Delete app {{.App.ID}}? Clients using these credentials will stop connecting.');">
+              <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+              <button type="submit" class="linkbtn" style="margin-left:8px">Delete</button>
+            </form>
+          {{end}}
+        </td>
+      </tr>
+    {{else}}
+      <tr><td colspan="6">
+        <div class="empty">
+          <p>No apps yet. Add one to get a key and secret for your client.</p>
+          <a class="btn btn-primary" href="{{$.Prefix}}/apps/new">New app</a>
+        </div>
+      </td></tr>
+    {{end}}
+    </tbody>
+  </table>
+  </div>
+</article>
 {{end}}

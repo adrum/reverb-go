@@ -1,62 +1,78 @@
 {{define "content"}}
-<hgroup>
-  <h2>Dashboard</h2>
-  <p>Live metrics. Auto-refreshes every 2s.</p>
-</hgroup>
+<div class="page-head">
+  <h1>Dashboard</h1>
+  <p>Live state of this server. Refreshes every two seconds.</p>
+</div>
 
-<section class="grid">
-  <article>
-    <header>Open connections</header>
-    <div class="big">{{.OpenConns}}</div>
-  </article>
-  <article>
-    <header>Channels</header>
-    <div class="big">{{.ChannelCount}}</div>
-  </article>
-  <article>
-    <header>Apps</header>
-    <div class="big">{{.AppCount}}</div>
-  </article>
+{{/* One polled region, so every number on the page comes from the same
+     snapshot. Refreshing only part of it lets the counters disagree. */}}
+<div id="live" hx-get="{{.Prefix}}/dashboard/live" hx-trigger="every 2s" hx-swap="innerHTML">
+  {{template "dashlive" .Dash}}
+</div>
+{{end}}
+
+{{define "dashlive"}}
+<section class="stats">
+  <div class="stat">
+    <div class="v">{{.OpenConns}}</div>
+    <div class="k eyebrow">Open connections</div>
+  </div>
+  <div class="stat">
+    <div class="v">{{.ChannelCount}}</div>
+    <div class="k eyebrow">Active channels</div>
+  </div>
+  <div class="stat">
+    <div class="v">{{.AppCount}}</div>
+    <div class="k eyebrow">Apps</div>
+  </div>
+  <div class="stat">
+    <div class="v">{{.Uptime}}</div>
+    <div class="k eyebrow">Uptime</div>
+  </div>
 </section>
 
-<section class="grid">
-  <article>
-    <header>Total messages received</header>
-    <div class="big">{{.Snapshot.MessagesReceived}}</div>
-  </article>
-  <article>
-    <header>Total messages sent</header>
-    <div class="big">{{.Snapshot.MessagesSent}}</div>
-  </article>
-  <article>
-    <header>Broadcasts dispatched</header>
-    <div class="big">{{.Snapshot.BroadcastsFanOut}}</div>
-  </article>
-</section>
-
-<article>
-  <header>Activity (last {{len .Snapshot.Samples}}s)</header>
-  <div id="sparkline" hx-get="{{.Prefix}}/dashboard/sparkline" hx-trigger="every 2s" hx-swap="innerHTML">
-    {{template "sparkline" .Snapshot}}
+<article class="panel">
+  <div class="panel-head">
+    <span class="eyebrow">Traffic</span>
+    <span class="eyebrow">last {{.Spark.Window}}s</span>
+  </div>
+  <div class="panel-body">
+    <div class="sparks">
+      {{template "spark" .Spark.Connections}}
+      {{template "spark" .Spark.In}}
+      {{template "spark" .Spark.Out}}
+    </div>
   </div>
 </article>
 
-<small>uptime: {{.Uptime}}</small>
+<article class="panel">
+  <div class="panel-head"><span class="eyebrow">Totals since start</span></div>
+  <div class="panel-body">
+    <div class="stats totals-row">
+      <div><div class="v num">{{.Snapshot.MessagesReceived}}</div><div class="k eyebrow">Messages in</div></div>
+      <div><div class="v num">{{.Snapshot.MessagesSent}}</div><div class="k eyebrow">Messages out</div></div>
+      <div><div class="v num">{{.Snapshot.BroadcastsFanOut}}</div><div class="k eyebrow">Broadcasts</div></div>
+      <div><div class="v num">{{.Snapshot.ConnectionsOpened}}</div><div class="k eyebrow">Connections opened</div></div>
+    </div>
+  </div>
+</article>
 {{end}}
 
-{{define "sparkline"}}
-<table>
-  <thead><tr><th>time</th><th>open</th><th>in/s</th><th>out/s</th><th>broadcasts/s</th></tr></thead>
-  <tbody>
-  {{range $i, $s := .Samples}}{{if lt $i 30}}
-    <tr>
-      <td><small>{{$s.Timestamp.Format "15:04:05"}}</small></td>
-      <td>{{$s.ConnectionsOpen}}</td>
-      <td>{{$s.MessagesReceived}}</td>
-      <td>{{$s.MessagesSent}}</td>
-      <td>{{$s.BroadcastsFanOut}}</td>
-    </tr>
-  {{end}}{{end}}
-  </tbody>
-</table>
+{{define "spark"}}
+<div class="spark{{if .Empty}} is-empty{{end}}">
+  <div class="head">
+    <span class="eyebrow">{{.Label}}</span>
+    <span class="now">{{.Now}}{{.Unit}}</span>
+  </div>
+  <svg viewBox="0 0 240 36" preserveAspectRatio="none" role="img"
+       aria-label="{{.Label}}: currently {{.Now}}{{.Unit}}, peak {{.Peak}}{{.Unit}}">
+    {{if .Empty}}
+      <line x1="0" y1="35" x2="240" y2="35" class="baseline" vector-effect="non-scaling-stroke"/>
+    {{else}}
+      <polygon points="{{.Area}}" class="fill"/>
+      <polyline points="{{.Points}}" class="trace" vector-effect="non-scaling-stroke"/>
+    {{end}}
+  </svg>
+  <div class="foot">{{if .Empty}}nothing yet{{else}}peak {{.Peak}}{{.Unit}}{{end}}</div>
+</div>
 {{end}}

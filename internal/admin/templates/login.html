@@ -1,23 +1,28 @@
 {{define "content"}}
-<article class="login">
-  <hgroup>
-    <h2>reverb-go admin</h2>
-    <p>Sign in to continue</p>
-  </hgroup>
-  {{if .Error}}<small class="error">{{.Error}}</small>{{end}}
+<div class="login">
+  <div class="brand">reverb-go</div>
+  <p class="sub">Sign in to manage this server.</p>
+
+  {{if .Error}}<div class="error">{{.Error}}</div>{{end}}
 
   {{if eq .AuthMode "oidc"}}
-    <a href="{{.Prefix}}/oidc/login{{if .Next}}?next={{.Next}}{{end}}" role="button">
-      Sign in with single sign-on
+    <a class="btn btn-primary" href="{{.Prefix}}/oidc/login{{if .Next}}?next={{.Next}}{{end}}">
+      Continue with single sign-on
     </a>
-    <small>You'll be redirected to your identity provider.</small>
+    <p class="sub" style="margin:12px 0 0">You'll be sent to your identity provider and back.</p>
   {{else}}
     <form method="post">
-      <label>User <input name="user" autofocus required></label>
-      <label>Password <input name="password" type="password" required></label>
+      <label class="field">
+        <span>User</span>
+        <input name="user" autocomplete="username" autofocus required>
+      </label>
+      <label class="field">
+        <span>Password</span>
+        <input name="password" type="password" autocomplete="current-password" required>
+      </label>
       <input type="hidden" name="next" value="{{.Next}}">
-      <button type="submit">Sign in</button>
+      <button type="submit" class="btn btn-primary">Sign in</button>
     </form>
   {{end}}
-</article>
+</div>
 {{end}}

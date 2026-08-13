@@ -86,7 +86,8 @@ func (s *Server) Mount(mux *http.ServeMux) error {
 	// Authenticated routes.
 	protected := http.NewServeMux()
 	protected.HandleFunc(s.Prefix+"/", s.handleDashboard)
-	protected.HandleFunc(s.Prefix+"/dashboard/sparkline", s.handleSparkline)
+	protected.HandleFunc(s.Prefix+"/dashboard/live", s.handleDashLive)
+	protected.HandleFunc(s.Prefix+"/status", s.handleStatus)
 	protected.HandleFunc(s.Prefix+"/apps", s.handleAppsList)
 	protected.HandleFunc(s.Prefix+"/apps/new", s.handleAppForm)
 	protected.HandleFunc(s.Prefix+"/apps/", s.handleAppRoutes) // /apps/{id} /apps/{id}/edit /apps/{id}/delete
@@ -151,6 +152,10 @@ func (s *Server) loadTemplates() error {
 type baseData struct {
 	Title       string
 	Prefix      string
+	Version     string
+	Active      string     // nav tab to mark current; "" matches nothing
+	Status      statusData // live connection count in the top bar
+	Bare        bool       // render without nav chrome (login)
 	AuthOn      bool
 	AuthMode    string
 	InspectorOn bool
@@ -158,14 +163,37 @@ type baseData struct {
 	CSRF        string // empty in open mode — templates render `<input type=hidden value="">`, which is fine
 }
 
-func (s *Server) base(title string, r *http.Request) baseData {
+// statusData drives the top bar's connection indicator. It renders on every
+// page and refreshes itself on a timer.
+type statusData struct {
+	Prefix    string
+	OpenConns int
+	Live      bool
+}
+
+func (s *Server) statusData() statusData {
+	open := s.Registry.TotalOpen()
+	return statusData{Prefix: s.Prefix, OpenConns: open, Live: open > 0}
+}
+
+func (s *Server) base(title, active string, r *http.Request) baseData {
 	return baseData{
-		Title: title, Prefix: s.Prefix,
-		AuthOn: s.Auth.Enabled(), AuthMode: s.Auth.Mode.String(),
+		Title: title, Prefix: s.Prefix, Version: s.version(), Active: active,
+		Status:      s.statusData(),
+		AuthOn:      s.Auth.Enabled(),
+		AuthMode:    s.Auth.Mode.String(),
 		InspectorOn: s.Tap != nil,
 		AuditOn:     s.Audit != nil && s.Audit.db != nil,
 		CSRF:        s.Auth.CSRFToken(r),
 	}
+}
+
+// baseBare is the layout without nav chrome — used by the login page, which
+// has nothing to navigate to yet.
+func (s *Server) baseBare(title string, r *http.Request) baseData {
+	b := s.base(title, "", r)
+	b.Bare = true
+	return b
 }
 
 // Each page handler reparses its own content template into a clone so that
@@ -244,7 +272,7 @@ func (s *Server) renderLogin(w http.ResponseWriter, r *http.Request, errMsg stri
 		baseData
 		Error string
 		Next  string
-	}{s.base("Sign in", r), errMsg, r.URL.Query().Get("next")})
+	}{s.baseBare("Sign in", r), errMsg, r.URL.Query().Get("next")})
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -257,39 +285,60 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 
 // --- Dashboard ------------------------------------------------------------
 
+// dashData is every number on the dashboard, taken from one moment. The full
+// page and the polled fragment both render from this, so the counters can't
+// drift apart the way they do when only part of the page refreshes.
+type dashData struct {
+	OpenConns    int
+	ChannelCount int
+	AppCount     int
+	Snapshot     pusher.SnapshotResult
+	Spark        sparkData
+	Uptime       string
+}
+
+func (s *Server) dashData() dashData {
+	channelCount := 0
+	appList := s.Apps.All()
+	for _, a := range appList {
+		channelCount += len(s.Channels.All(a.ID))
+	}
+	return dashData{
+		OpenConns:    s.Registry.TotalOpen(),
+		ChannelCount: channelCount,
+		AppCount:     len(appList),
+		Snapshot:     s.Metrics.Snapshot(),
+		Spark:        s.sparkData(),
+		Uptime:       time.Since(s.StartedAt).Truncate(time.Second).String(),
+	}
+}
+
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != s.Prefix+"/" && r.URL.Path != s.Prefix {
 		http.NotFound(w, r)
 		return
 	}
-	snap := s.Metrics.Snapshot()
-	channelCount := 0
-	for _, a := range s.Apps.All() {
-		channelCount += len(s.Channels.All(a.ID))
-	}
-	data := struct {
+	s.renderPage(w, "dashboard", struct {
 		baseData
-		OpenConns    int
-		ChannelCount int
-		AppCount     int
-		Snapshot     pusher.SnapshotResult
-		Uptime       string
-	}{
-		baseData:     s.base("Dashboard", r),
-		OpenConns:    s.Registry.TotalOpen(),
-		ChannelCount: channelCount,
-		AppCount:     len(s.Apps.All()),
-		Snapshot:     snap,
-		Uptime:       time.Since(s.StartedAt).Truncate(time.Second).String(),
-	}
-	s.renderPage(w, "dashboard", data)
+		Dash dashData
+	}{s.base("Dashboard", "dashboard", r), s.dashData()})
 }
 
-func (s *Server) handleSparkline(w http.ResponseWriter, r *http.Request) {
-	snap := s.Metrics.Snapshot()
+// handleStatus serves the top bar's connection indicator, polled from every
+// page so the count doesn't go stale between navigations.
+func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := s.fragments.ExecuteTemplate(w, "sparkline", snap); err != nil {
-		s.Log.Warn("sparkline", "err", err)
+	if err := s.fragments.ExecuteTemplate(w, "status", s.statusData()); err != nil {
+		s.Log.Warn("status", "err", err)
+	}
+}
+
+// handleDashLive serves the dashboard's polled region.
+// Executes the pre-cloned fragment set, never s.tmpls — see loadTemplates.
+func (s *Server) handleDashLive(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := s.fragments.ExecuteTemplate(w, "dashlive", s.dashData()); err != nil {
+		s.Log.Warn("dashboard fragment", "err", err)
 	}
 }
 
@@ -309,7 +358,7 @@ func (s *Server) handleAppsList(w http.ResponseWriter, r *http.Request) {
 	s.renderPage(w, "apps", struct {
 		baseData
 		Apps []appRow
-	}{s.base("Apps", r), rows})
+	}{s.base("Apps", "apps", r), rows})
 }
 
 func (s *Server) handleAppForm(w http.ResponseWriter, r *http.Request) {
@@ -317,13 +366,26 @@ func (s *Server) handleAppForm(w http.ResponseWriter, r *http.Request) {
 		s.handleAppCreate(w, r)
 		return
 	}
+	// Pre-generate the key and secret. They're random strings either way, and
+	// asking someone to invent one invites "test"/"secret" on a server that may
+	// not stay on localhost. The app ID is left blank because it's the one
+	// field a human should choose — it's how they'll recognise the app.
+	// Reloading the page mints a fresh pair.
+	draft := &apps.Application{
+		Key:                    newToken(10),
+		Secret:                 newToken(20),
+		PingInterval:           60,
+		ActivityTimeout:        30,
+		MaxMessageSize:         10000,
+		AcceptClientEventsFrom: "members",
+	}
 	s.renderPage(w, "app_form", struct {
 		baseData
 		App    *apps.Application
 		Action string
 		IsNew  bool
 		Error  string
-	}{s.base("New app", r), &apps.Application{}, s.Prefix + "/apps/new", true, ""})
+	}{s.base("New app", "apps", r), draft, s.Prefix + "/apps/new", true, ""})
 }
 
 func (s *Server) handleAppCreate(w http.ResponseWriter, r *http.Request) {
@@ -338,7 +400,7 @@ func (s *Server) handleAppCreate(w http.ResponseWriter, r *http.Request) {
 			Action string
 			IsNew  bool
 			Error  string
-		}{s.base("New app", r), a, s.Prefix + "/apps/new", true, err.Error()})
+		}{s.base("New app", "apps", r), a, s.Prefix + "/apps/new", true, err.Error()})
 		return
 	}
 	a.Source = "db"
@@ -349,7 +411,7 @@ func (s *Server) handleAppCreate(w http.ResponseWriter, r *http.Request) {
 			Action string
 			IsNew  bool
 			Error  string
-		}{s.base("New app", r), a, s.Prefix + "/apps/new", true, err.Error()})
+		}{s.base("New app", "apps", r), a, s.Prefix + "/apps/new", true, err.Error()})
 		return
 	}
 	s.recordAudit(r, "app.create", a.ID, "")
@@ -420,7 +482,7 @@ func (s *Server) renderAppEdit(w http.ResponseWriter, r *http.Request, app *apps
 		Action string
 		IsNew  bool
 		Error  string
-	}{s.base("Edit " + app.ID, r), app, s.Prefix + "/apps/" + app.ID + "/edit", false, errMsg})
+	}{s.base("Edit "+app.ID, "apps", r), app, s.Prefix + "/apps/" + app.ID + "/edit", false, errMsg})
 }
 
 func parseAppForm(r *http.Request) (*apps.Application, error) {
@@ -501,7 +563,7 @@ func (s *Server) handleChannels(w http.ResponseWriter, r *http.Request) {
 	s.renderPage(w, "channels", struct {
 		baseData
 		Channels []channelRow
-	}{s.base("Channels", r), rows})
+	}{s.base("Channels", "channels", r), rows})
 }
 
 func (s *Server) handleConnections(w http.ResponseWriter, r *http.Request) {
@@ -512,7 +574,7 @@ func (s *Server) handleConnections(w http.ResponseWriter, r *http.Request) {
 	s.renderPage(w, "connections", struct {
 		baseData
 		Apps []appRow
-	}{s.base("Connections", r), rows})
+	}{s.base("Connections", "connections", r), rows})
 }
 
 // connectionRow is what the list page renders.
@@ -543,7 +605,7 @@ func (s *Server) handleConnectionsList(w http.ResponseWriter, r *http.Request) {
 		baseData
 		Rows []connectionRow
 		Now  time.Time
-	}{s.base("Connections — sessions", r), rows, time.Now()})
+	}{s.base("Sessions", "connections", r), rows, time.Now()})
 }
 
 // handleKickSocket disconnects a single socket by ID.
@@ -608,13 +670,13 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 	s.renderPage(w, "audit", struct {
 		baseData
 		Events []AuditEvent
-	}{s.base("Audit log", r), events})
+	}{s.base("Audit log", "audit", r), events})
 }
 
 // --- Inspector ------------------------------------------------------------
 
 func (s *Server) handleInspector(w http.ResponseWriter, r *http.Request) {
-	s.renderPage(w, "inspector", s.base("Inspector", r))
+	s.renderPage(w, "inspector", s.base("Inspector", "inspector", r))
 }
 
 func (s *Server) handleInspectorStream(w http.ResponseWriter, r *http.Request) {

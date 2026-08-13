@@ -1,24 +1,30 @@
 {{define "content"}}
-<hgroup>
-  <h2>Audit log</h2>
-  <p>Recent admin actions, newest first. Persisted in the configured database.</p>
-</hgroup>
+<div class="page-head">
+  <h1>Audit log</h1>
+  <p>Admin actions, newest first, stored in the configured database.</p>
+</div>
 
-<table role="grid">
-  <thead><tr><th>Time</th><th>Subject</th><th>Action</th><th>Target</th><th>IP</th><th>Note</th></tr></thead>
-  <tbody>
-  {{range .Events}}
-    <tr>
-      <td><small>{{.Time.Format "2006-01-02 15:04:05"}}</small></td>
-      <td>{{.Subject}}</td>
-      <td><code>{{.Action}}</code></td>
-      <td>{{.Target}}</td>
-      <td><small>{{.IP}}</small></td>
-      <td><small>{{.Note}}</small></td>
-    </tr>
-  {{else}}
-    <tr><td colspan="6"><em>no audit events yet</em></td></tr>
-  {{end}}
-  </tbody>
-</table>
+<article class="panel">
+  <div class="scroll-x">
+  <table>
+    <thead><tr><th>Time</th><th>Action</th><th>Target</th><th>Subject</th><th>IP</th><th>Note</th></tr></thead>
+    <tbody>
+    {{range .Events}}
+      <tr>
+        <td class="t">{{.Time.Format "2006-01-02 15:04:05"}}</td>
+        <td><code>{{.Action}}</code></td>
+        <td><code class="dim">{{if .Target}}{{.Target}}{{else}}—{{end}}</code></td>
+        <td>{{.Subject}}</td>
+        <td class="t">{{if .IP}}{{.IP}}{{else}}—{{end}}</td>
+        <td class="dim">{{.Note}}</td>
+      </tr>
+    {{else}}
+      <tr><td colspan="6">
+        <div class="empty"><p>Nothing recorded yet. Creating, editing or deleting an app will show up here.</p></div>
+      </td></tr>
+    {{end}}
+    </tbody>
+  </table>
+  </div>
+</article>
 {{end}}

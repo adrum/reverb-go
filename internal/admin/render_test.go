@@ -30,7 +30,7 @@ func TestAdmin_SparklinePollDoesNotBreakPageRendering(t *testing.T) {
 	// Poll the fragment the way the dashboard does, repeatedly — re-executing
 	// an already-executed set is legal, so this must stay healthy too.
 	for i := range 3 {
-		status, body := get("/_reverb/dashboard/sparkline")
+		status, body := get("/_reverb/dashboard/live")
 		if status != http.StatusOK {
 			t.Fatalf("sparkline poll %d: status %d, body %q", i+1, status, body)
 		}
@@ -61,7 +61,7 @@ func TestAdmin_PageRenderDoesNotBreakSparkline(t *testing.T) {
 	_, srv, _ := newTestServer(t, "", "", false)
 	defer srv.Close()
 
-	for _, path := range []string{"/_reverb/", "/_reverb/apps", "/_reverb/dashboard/sparkline", "/_reverb/"} {
+	for _, path := range []string{"/_reverb/", "/_reverb/apps", "/_reverb/dashboard/live", "/_reverb/"} {
 		resp, err := http.Get(srv.URL + path)
 		if err != nil {
 			t.Fatalf("get %s: %v", path, err)

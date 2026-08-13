@@ -1,46 +1,66 @@
 {{define "content"}}
-<hgroup>
-  <h2>Inspector</h2>
-  <p>Live tap. Connections, subscribe attempts, inbound client events, and outbound broadcasts are all mirrored here.</p>
-</hgroup>
-
-<div class="grid">
-  <label>Filter by channel prefix <input id="filter" placeholder="e.g. private-"></label>
-  <label>Kind
-    <select id="kind">
-      <option value="">all</option>
-      <option value="connect">connect</option>
-      <option value="disconnect">disconnect</option>
-      <option value="subscribe">subscribe</option>
-      <option value="subscribe-failed">subscribe-failed</option>
-      <option value="unsubscribe">unsubscribe</option>
-      <option value="client-event">client-event</option>
-      <option value="client-event-blocked">client-event-blocked</option>
-      <option value="broadcast">broadcast</option>
-      <option value="rate-limited">rate-limited</option>
-      <option value="error">error</option>
-      <option value="problems">— problems only —</option>
-    </select>
-  </label>
-  <label><input type="checkbox" id="paused"> pause</label>
-  <button id="clear" class="secondary">clear</button>
+<div class="page-head">
+  <h1>Inspector</h1>
+  <p>Everything the server sees: connections opening and closing, subscribe attempts, client events, and outbound
+     broadcasts. Rejections are highlighted — those are silent on the wire, so this is the only place they show up.</p>
 </div>
 
-<table role="grid" id="events">
-  <thead><tr><th>time</th><th>kind</th><th>app</th><th>socket</th><th>channel</th><th>message / detail</th></tr></thead>
-  <tbody></tbody>
-</table>
+<article class="panel">
+  <div class="controls">
+    <label class="field">
+      <span>Channel starts with</span>
+      <input id="filter" placeholder="private-">
+    </label>
+    <label class="field">
+      <span>Event kind</span>
+      <select id="kind">
+        <option value="">Everything</option>
+        <option value="problems">Problems only</option>
+        <option value="connect">connect</option>
+        <option value="disconnect">disconnect</option>
+        <option value="subscribe">subscribe</option>
+        <option value="subscribe-failed">subscribe-failed</option>
+        <option value="unsubscribe">unsubscribe</option>
+        <option value="client-event">client-event</option>
+        <option value="client-event-blocked">client-event-blocked</option>
+        <option value="broadcast">broadcast</option>
+        <option value="rate-limited">rate-limited</option>
+        <option value="error">error</option>
+      </select>
+    </label>
+    <label class="check"><input type="checkbox" id="paused"> Pause</label>
+    <button id="clear" class="btn btn-sm" type="button">Clear</button>
+  </div>
+
+  <div class="scroll-x">
+  <table id="events">
+    <thead><tr>
+      <th>Time</th><th>Kind</th><th>App</th><th>Socket</th><th>Channel</th><th>Detail</th>
+    </tr></thead>
+    <tbody>
+      <tr id="events-empty"><td colspan="6">
+        <div class="empty"><p>Listening. Connect a client and events will appear here.</p></div>
+      </td></tr>
+    </tbody>
+  </table>
+  </div>
+</article>
 
 <script>
 (function(){
-  const tbody = document.querySelector("#events tbody");
-  const filter = document.querySelector("#filter");
+  const tbody   = document.querySelector("#events tbody");
+  const filter  = document.querySelector("#filter");
   const kindSel = document.querySelector("#kind");
-  const paused = document.querySelector("#paused");
-  document.querySelector("#clear").onclick = () => tbody.innerHTML = "";
+  const paused  = document.querySelector("#paused");
+  const empty   = document.querySelector("#events-empty");
 
-  // Kinds that mean "something went wrong" — grouped behind one filter option
-  // because that's the common case when you open this page.
+  document.querySelector("#clear").onclick = () => {
+    tbody.innerHTML = "";
+    tbody.appendChild(empty);
+  };
+
+  // The kinds that mean something went wrong, grouped behind one option
+  // because that's the usual reason for opening this page.
   const PROBLEMS = ["subscribe-failed", "client-event-blocked", "rate-limited", "error"];
 
   const src = new EventSource("{{.Prefix}}/inspector/stream");
@@ -48,8 +68,8 @@
     if (paused.checked) return;
     const ev = JSON.parse(e.data);
 
-    // Lifecycle events carry no channel; don't filter them out on a channel
-    // prefix the user typed, they're the context for what follows.
+    // Lifecycle events carry no channel. Don't filter those out on a channel
+    // prefix — they're the context for whatever follows.
     const channel = ev.channel || "";
     if (filter.value && channel && !channel.startsWith(filter.value)) return;
 
@@ -60,17 +80,19 @@
       return;
     }
 
+    if (empty.parentNode) empty.remove();
+
     const tr = document.createElement("tr");
     tr.dataset.kind = ev.kind;
     const t = new Date(ev.t).toLocaleTimeString();
-    const body = ev.detail ? ev.detail : (ev.message || "");
+    const body = ev.detail || ev.message || "";
     tr.innerHTML =
-      `<td><small>${esc(t)}</small></td>` +
-      `<td><small class="kind">${esc(ev.kind)}</small></td>` +
-      `<td>${esc(ev.app_id || "")}</td>` +
-      `<td><small>${esc(ev.socket_id || "")}</small></td>` +
+      `<td class="t">${esc(t)}</td>` +
+      `<td><span class="kind">${esc(ev.kind)}</span></td>` +
+      `<td><code class="dim">${esc(ev.app_id || "")}</code></td>` +
+      `<td><code class="dim">${esc(ev.socket_id || "")}</code></td>` +
       `<td><code>${esc(channel)}</code></td>` +
-      `<td><code>${esc(body)}</code></td>`;
+      `<td class="msg">${esc(body)}</td>`;
     tbody.prepend(tr);
     while (tbody.children.length > 200) tbody.lastChild.remove();
   };

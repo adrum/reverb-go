@@ -1,34 +1,42 @@
 {{define "content"}}
-<hgroup>
-  <h2>Connections</h2>
-  <p>Connection counts per app. <a href="{{.Prefix}}/connections/list">View individual sessions →</a></p>
-</hgroup>
+<div class="page-head">
+  <div class="actions"><a class="btn" href="{{.Prefix}}/connections/list">View sessions</a></div>
+  <h1>Connections</h1>
+  <p>Open sockets per app. Open the session list to inspect or drop an individual connection.</p>
+</div>
 
-<table role="grid">
-  <thead><tr><th>App</th><th>Open connections</th></tr></thead>
-  <tbody>
-  {{range .Apps}}
-    <tr>
-      <td>{{.App.ID}}</td>
-      <td>{{.Connections}}</td>
-    </tr>
-  {{end}}
-  </tbody>
-</table>
+<article class="panel">
+  <table>
+    <thead><tr><th>App</th><th>Open connections</th></tr></thead>
+    <tbody>
+    {{range .Apps}}
+      <tr>
+        <td><code>{{.App.ID}}</code></td>
+        <td class="num">{{.Connections}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
 
-<details>
-  <summary>Terminate a user's connections</summary>
-  <form method="post" action="{{.Prefix}}/connections/terminate">
-    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-    <div class="grid">
-      <label>App
-        <select name="app_id">
-          {{range .Apps}}<option value="{{.App.ID}}">{{.App.ID}}</option>{{end}}
-        </select>
-      </label>
-      <label>User ID <input name="user_id" required></label>
-    </div>
-    <button type="submit" class="contrast">Terminate</button>
-  </form>
-</details>
+  <details>
+    <summary>Disconnect a user</summary>
+    <form method="post" action="{{.Prefix}}/connections/terminate">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <div class="cols" style="max-width:520px">
+        <label class="field">
+          <span>App</span>
+          <select name="app_id">
+            {{range .Apps}}<option value="{{.App.ID}}">{{.App.ID}}</option>{{end}}
+          </select>
+        </label>
+        <label class="field">
+          <span>User ID</span>
+          <input name="user_id" required placeholder="e.g. 42">
+          <span class="hint">Matched against <code>user_id</code> on presence channels.</span>
+        </label>
+      </div>
+      <button type="submit" class="btn btn-danger">Disconnect every socket for this user</button>
+    </form>
+  </details>
+</article>
 {{end}}

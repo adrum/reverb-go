@@ -70,10 +70,16 @@ func TestAdmin_OpenAccess_Dashboard(t *testing.T) {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
 	body, _ := io.ReadAll(resp.Body)
-	for _, want := range []string{"Dashboard", "Open connections", "open-access mode"} {
+	for _, want := range []string{"Dashboard", "Open connections"} {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("body missing %q", want)
 		}
+	}
+	// Running without credentials must be called out on the page itself, not
+	// just in the startup log. Asserted on the class rather than the wording so
+	// the copy can be edited without breaking the test.
+	if !strings.Contains(string(body), `class="banner"`) {
+		t.Error("no open-access warning banner rendered")
 	}
 }
 
@@ -160,8 +166,13 @@ func TestAdmin_AppCRUD(t *testing.T) {
 	if !strings.Contains(string(body), "config-app") {
 		t.Fatalf("app list missing config-app: %s", body)
 	}
-	if !strings.Contains(string(body), "config (read-only)") {
-		t.Fatalf("static app not marked read-only")
+	// Config-backed apps must be visibly distinguished from editable ones, and
+	// must not offer an edit affordance.
+	if !strings.Contains(string(body), ">config<") {
+		t.Fatalf("static app not marked as config-backed: %s", body)
+	}
+	if strings.Contains(string(body), "/apps/config-app/edit") {
+		t.Fatalf("config-backed app should not offer an edit link: %s", body)
 	}
 
 	// Delete on a config-backed app must fail.

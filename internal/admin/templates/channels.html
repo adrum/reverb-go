@@ -1,22 +1,33 @@
 {{define "content"}}
-<hgroup>
-  <h2>Channels</h2>
-  <p>All active channels across all apps.</p>
-</hgroup>
+<div class="page-head">
+  <h1>Channels</h1>
+  <p>Every channel with at least one subscriber, across all apps.</p>
+</div>
 
-<table role="grid">
-  <thead><tr><th>App</th><th>Channel</th><th>Subscribers</th><th>Type</th></tr></thead>
-  <tbody>
-  {{range .Channels}}
-    <tr>
-      <td>{{.AppID}}</td>
-      <td><code>{{.Name}}</code></td>
-      <td>{{.SubscriberCount}}</td>
-      <td>{{.Type}}</td>
-    </tr>
-  {{else}}
-    <tr><td colspan="4"><em>no active channels</em></td></tr>
-  {{end}}
-  </tbody>
-</table>
+<article class="panel">
+  <div class="scroll-x">
+  <table>
+    <thead><tr><th>Channel</th><th>App</th><th>Type</th><th>Subscribers</th></tr></thead>
+    <tbody>
+    {{range .Channels}}
+      <tr>
+        <td><code>{{.Name}}</code></td>
+        <td><code class="dim">{{.AppID}}</code></td>
+        <td>
+          {{if eq .Type "presence"}}<span class="pill pill-ok">presence</span>
+          {{else if eq .Type "private"}}<span class="pill pill-live">private</span>
+          {{else if eq .Type "cache"}}<span class="pill pill-warn">cache</span>
+          {{else}}<span class="pill">public</span>{{end}}
+        </td>
+        <td class="num">{{.SubscriberCount}}</td>
+      </tr>
+    {{else}}
+      <tr><td colspan="4">
+        <div class="empty"><p>No channels are subscribed right now. Connect a client and subscribe to see it here.</p></div>
+      </td></tr>
+    {{end}}
+    </tbody>
+  </table>
+  </div>
+</article>
 {{end}}
