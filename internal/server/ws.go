@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -20,6 +21,7 @@ type WSServer struct {
 	Channels *pusher.ChannelManager
 	Registry *pusher.Registry
 	Metrics  *pusher.Metrics // optional
+	Tap      *pusher.Tap     // optional; nil-safe, no-ops when disabled
 	Path     string          // optional URL prefix (matches Reverb's path config)
 	Log      *slog.Logger
 }
@@ -37,16 +39,30 @@ func (s *WSServer) HTTPHandler() http.Handler {
 		if i := strings.Index(key, "/"); i >= 0 {
 			key = key[:i]
 		}
+		// Handshake rejections never reach the Pusher protocol, so the client
+		// sees a bare HTTP error with no context. Mirror each to the tap.
 		app, err := s.Apps.FindByKey(key)
 		if err != nil {
+			s.Tap.Emit(pusher.TapEvent{
+				Kind: pusher.TapError, Detail: "rejected: unknown app key " + key,
+			})
 			http.Error(w, "invalid application", http.StatusUnauthorized)
 			return
 		}
-		if !originAllowed(r.Header.Get("Origin"), app.AllowedOrigins) {
+		origin := r.Header.Get("Origin")
+		if !originAllowed(origin, app.AllowedOrigins) {
+			s.Tap.Emit(pusher.TapEvent{
+				Kind: pusher.TapError, AppID: app.ID,
+				Detail: "rejected: origin not allowed: " + origin,
+			})
 			http.Error(w, "origin not allowed", http.StatusForbidden)
 			return
 		}
 		if app.HasMaxConnectionLimit() && s.Registry.Count(app.ID) >= *app.MaxConnections {
+			s.Tap.Emit(pusher.TapEvent{
+				Kind: pusher.TapError, AppID: app.ID,
+				Detail: fmt.Sprintf("rejected: connection limit of %d reached", *app.MaxConnections),
+			})
 			http.Error(w, "connection limit exceeded", http.StatusServiceUnavailable)
 			return
 		}
@@ -58,13 +74,20 @@ func (s *WSServer) HTTPHandler() http.Handler {
 			s.Log.Warn("ws accept failed", "err", err)
 			return
 		}
-		s.serve(r.Context(), ws, app, r.Header.Get("Origin"))
+		s.serve(r.Context(), ws, app, origin)
 	})
 }
 
 func (s *WSServer) serve(ctx context.Context, ws *websocket.Conn, app *apps.Application, origin string) {
 	conn := newWSConnection(ctx, ws, app, origin, s.Metrics)
 	s.Registry.Add(conn)
+	s.Tap.Emit(pusher.TapEvent{
+		Kind: pusher.TapConnect, AppID: app.ID, SocketID: conn.ID(), Detail: origin,
+	})
+
+	// Written only by this goroutine (the read loop reports its own reasons via
+	// the tap), so the deferred read below needs no synchronisation.
+	closeReason := "client closed connection"
 	defer func() {
 		broadcasts := s.Channels.UnsubscribeAll(app.ID, conn)
 		for _, b := range broadcasts {
@@ -72,6 +95,9 @@ func (s *WSServer) serve(ctx context.Context, ws *websocket.Conn, app *apps.Appl
 		}
 		s.Registry.Remove(conn)
 		conn.Disconnect()
+		s.Tap.Emit(pusher.TapEvent{
+			Kind: pusher.TapDisconnect, AppID: app.ID, SocketID: conn.ID(), Detail: closeReason,
+		})
 	}()
 
 	s.Handler.Acknowledge(conn)
@@ -124,6 +150,14 @@ func (s *WSServer) serve(ctx context.Context, ws *websocket.Conn, app *apps.Appl
 				s.Metrics.MessageReceived()
 			}
 			if allowed, terminate := rl.Check(); !allowed {
+				detail := "message dropped"
+				if terminate {
+					detail = "connection terminated"
+				}
+				s.Tap.Emit(pusher.TapEvent{
+					Kind: pusher.TapRateLimited, AppID: app.ID, SocketID: conn.ID(),
+					Message: string(data), Detail: detail,
+				})
 				conn.Send(`{"event":"pusher:error","data":"{\"code\":4301,\"message\":\"Rate limit exceeded\"}"}`)
 				if terminate {
 					return
@@ -143,6 +177,7 @@ func (s *WSServer) serve(ctx context.Context, ws *websocket.Conn, app *apps.Appl
 		case <-idleTicker.C:
 			if time.Since(conn.LastSeen()) > pingInterval+timeout {
 				s.Log.Debug("connection idle, closing", "socket", conn.ID())
+				closeReason = fmt.Sprintf("idle: no activity for %s", (pingInterval + timeout).String())
 				return
 			}
 		}

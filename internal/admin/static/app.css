@@ -6,3 +6,20 @@
 button.link { background: none; border: 0; color: #c00; padding: 0; cursor: pointer; font: inherit; }
 article.login { max-width: 26rem; margin: 4rem auto; }
 table code { font-size: 0.85em; }
+
+/* Inspector: colour rows by event kind so failures stand out in a fast stream. */
+#events .kind { text-transform: uppercase; letter-spacing: .03em; font-size: .7em; }
+#events tr[data-kind="broadcast"] .kind { color: #0b6bcb; }
+#events tr[data-kind="client-event"] .kind { color: #0b6bcb; }
+#events tr[data-kind="subscribe"] .kind,
+#events tr[data-kind="connect"] .kind { color: #1a7f37; }
+#events tr[data-kind="unsubscribe"] .kind,
+#events tr[data-kind="disconnect"] .kind { color: #6a737d; }
+#events tr[data-kind="subscribe-failed"],
+#events tr[data-kind="client-event-blocked"],
+#events tr[data-kind="rate-limited"],
+#events tr[data-kind="error"] { background: #fff5f5; }
+#events tr[data-kind="subscribe-failed"] .kind,
+#events tr[data-kind="client-event-blocked"] .kind,
+#events tr[data-kind="rate-limited"] .kind,
+#events tr[data-kind="error"] .kind { color: #b00020; }

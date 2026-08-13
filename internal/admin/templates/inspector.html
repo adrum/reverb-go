@@ -1,17 +1,33 @@
 {{define "content"}}
 <hgroup>
   <h2>Inspector</h2>
-  <p>Live broadcast tap. Every message delivered to a channel is mirrored here.</p>
+  <p>Live tap. Connections, subscribe attempts, inbound client events, and outbound broadcasts are all mirrored here.</p>
 </hgroup>
 
 <div class="grid">
   <label>Filter by channel prefix <input id="filter" placeholder="e.g. private-"></label>
+  <label>Kind
+    <select id="kind">
+      <option value="">all</option>
+      <option value="connect">connect</option>
+      <option value="disconnect">disconnect</option>
+      <option value="subscribe">subscribe</option>
+      <option value="subscribe-failed">subscribe-failed</option>
+      <option value="unsubscribe">unsubscribe</option>
+      <option value="client-event">client-event</option>
+      <option value="client-event-blocked">client-event-blocked</option>
+      <option value="broadcast">broadcast</option>
+      <option value="rate-limited">rate-limited</option>
+      <option value="error">error</option>
+      <option value="problems">— problems only —</option>
+    </select>
+  </label>
   <label><input type="checkbox" id="paused"> pause</label>
   <button id="clear" class="secondary">clear</button>
 </div>
 
 <table role="grid" id="events">
-  <thead><tr><th>time</th><th>app</th><th>channel</th><th>message</th></tr></thead>
+  <thead><tr><th>time</th><th>kind</th><th>app</th><th>socket</th><th>channel</th><th>message / detail</th></tr></thead>
   <tbody></tbody>
 </table>
 
@@ -19,21 +35,53 @@
 (function(){
   const tbody = document.querySelector("#events tbody");
   const filter = document.querySelector("#filter");
+  const kindSel = document.querySelector("#kind");
   const paused = document.querySelector("#paused");
   document.querySelector("#clear").onclick = () => tbody.innerHTML = "";
+
+  // Kinds that mean "something went wrong" — grouped behind one filter option
+  // because that's the common case when you open this page.
+  const PROBLEMS = ["subscribe-failed", "client-event-blocked", "rate-limited", "error"];
 
   const src = new EventSource("{{.Prefix}}/inspector/stream");
   src.onmessage = (e) => {
     if (paused.checked) return;
     const ev = JSON.parse(e.data);
-    if (filter.value && !ev.channel.startsWith(filter.value)) return;
+
+    // Lifecycle events carry no channel; don't filter them out on a channel
+    // prefix the user typed, they're the context for what follows.
+    const channel = ev.channel || "";
+    if (filter.value && channel && !channel.startsWith(filter.value)) return;
+
+    const want = kindSel.value;
+    if (want === "problems") {
+      if (!PROBLEMS.includes(ev.kind)) return;
+    } else if (want && ev.kind !== want) {
+      return;
+    }
+
     const tr = document.createElement("tr");
+    tr.dataset.kind = ev.kind;
     const t = new Date(ev.t).toLocaleTimeString();
-    tr.innerHTML = `<td><small>${t}</small></td><td>${ev.app_id}</td><td><code>${ev.channel}</code></td><td><code>${escapeHTML(ev.message)}</code></td>`;
+    const body = ev.detail ? ev.detail : (ev.message || "");
+    tr.innerHTML =
+      `<td><small>${esc(t)}</small></td>` +
+      `<td><small class="kind">${esc(ev.kind)}</small></td>` +
+      `<td>${esc(ev.app_id || "")}</td>` +
+      `<td><small>${esc(ev.socket_id || "")}</small></td>` +
+      `<td><code>${esc(channel)}</code></td>` +
+      `<td><code>${esc(body)}</code></td>`;
     tbody.prepend(tr);
     while (tbody.children.length > 200) tbody.lastChild.remove();
   };
-  function escapeHTML(s){ return s.replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c])); }
+
+  // Channel names, app IDs and client payloads are all attacker-supplied —
+  // everything interpolated above goes through here.
+  function esc(s){
+    return String(s).replace(/[&<>"']/g, c => ({
+      "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+    }[c]));
+  }
 })();
 </script>
 {{end}}

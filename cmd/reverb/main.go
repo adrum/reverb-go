@@ -183,7 +183,7 @@ func run() error {
 
 	ws := &server.WSServer{
 		Apps: store, Handler: handler, Channels: channels, Registry: registry,
-		Metrics: metrics, Path: cfg.Server.Path, Log: log,
+		Metrics: metrics, Tap: tap, Path: cfg.Server.Path, Log: log,
 	}
 	httpAPI := &server.HTTPServer{
 		Apps: store, Channels: channels, Registry: registry,

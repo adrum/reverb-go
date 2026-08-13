@@ -6,10 +6,11 @@ import (
 	"time"
 )
 
-// Tap is an optional message bus that mirrors every broadcast to in-process
+// Tap is an optional message bus that mirrors connection lifecycle, subscribe
+// attempts, inbound client events, and outbound broadcasts to in-process
 // subscribers (the admin UI's inspector page). It's behind a feature flag
-// because the cost is one extra channel send per broadcast plus the memory
-// footprint of the recent-events ring.
+// because the cost is one extra channel send per observed event plus the
+// memory footprint of the recent-events ring.
 //
 // Tap.Enabled is atomic so the hot path can no-op without taking a lock.
 type Tap struct {
@@ -26,13 +27,46 @@ type Tap struct {
 	cap    int
 }
 
-// TapEvent is one observed broadcast. AppID is included so the inspector can
-// filter multi-tenant deployments.
+// TapKind labels what an observed event actually was. The inspector filters on
+// it, so the set is a stable part of the SSE/API contract.
+type TapKind string
+
+const (
+	// TapConnect / TapDisconnect bracket a socket's lifetime.
+	TapConnect    TapKind = "connect"
+	TapDisconnect TapKind = "disconnect"
+
+	// Subscription attempts. TapSubscribeFailed carries the pusher:error
+	// message in Detail — the single most useful thing to see when a client
+	// silently never receives events.
+	TapSubscribe       TapKind = "subscribe"
+	TapSubscribeFailed TapKind = "subscribe-failed"
+	TapUnsubscribe     TapKind = "unsubscribe"
+
+	// Inbound client-* events. TapClientEventBlocked covers the cases the
+	// protocol drops on the floor without telling the client anything.
+	TapClientEvent        TapKind = "client-event"
+	TapClientEventBlocked TapKind = "client-event-blocked"
+
+	// TapBroadcast is an outbound frame actually delivered to a channel.
+	TapBroadcast TapKind = "broadcast"
+
+	// Failures worth surfacing even though the client only sees a 4xxx frame.
+	TapRateLimited TapKind = "rate-limited"
+	TapError       TapKind = "error"
+)
+
+// TapEvent is one observed event. AppID is included so the inspector can
+// filter multi-tenant deployments; SocketID identifies the client for every
+// kind except TapBroadcast, which is channel-wide fan-out.
 type TapEvent struct {
 	Timestamp time.Time `json:"t"`
+	Kind      TapKind   `json:"kind"`
 	AppID     string    `json:"app_id"`
-	Channel   string    `json:"channel"`
-	Message   string    `json:"message"` // raw JSON frame sent to subscribers
+	SocketID  string    `json:"socket_id,omitempty"`
+	Channel   string    `json:"channel,omitempty"`
+	Message   string    `json:"message,omitempty"` // raw JSON frame, where one exists
+	Detail    string    `json:"detail,omitempty"`  // error text or reason, kind-dependent
 }
 
 // NewTap allocates a tap with a recent-events ring of `bufferSize` slots.
@@ -51,12 +85,20 @@ func NewTap(bufferSize int) *Tap {
 func (t *Tap) SetEnabled(on bool) { t.enabled.Store(on) }
 func (t *Tap) Enabled() bool      { return t.enabled.Load() }
 
-// Publish is called from Channel.Broadcast. No-op when disabled.
+// Publish records an outbound broadcast. Called from Channel.Broadcast — the
+// hottest tap call site, hence the dedicated shim over Emit. No-op when disabled.
 func (t *Tap) Publish(appID, channel, message string) {
+	t.Emit(TapEvent{Kind: TapBroadcast, AppID: appID, Channel: channel, Message: message})
+}
+
+// Emit records any observed event. Timestamp is stamped here so call sites
+// don't have to. No-op when the tap is nil or disabled, so callers can fire
+// unconditionally without a feature-flag check.
+func (t *Tap) Emit(ev TapEvent) {
 	if t == nil || !t.enabled.Load() {
 		return
 	}
-	ev := TapEvent{Timestamp: time.Now(), AppID: appID, Channel: channel, Message: message}
+	ev.Timestamp = time.Now()
 
 	t.ringMu.Lock()
 	t.ring[t.idx] = ev

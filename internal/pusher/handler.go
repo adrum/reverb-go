@@ -15,6 +15,15 @@ func NewHandler(channels *ChannelManager) *Handler {
 	return &Handler{Channels: channels}
 }
 
+// tap returns the observer the channel manager was built with. May be nil;
+// every Tap method is nil-safe so call sites don't branch.
+func (h *Handler) tap() *Tap {
+	if h.Channels == nil {
+		return nil
+	}
+	return h.Channels.Tap
+}
+
 // Acknowledge emits the connection_established message clients expect right
 // after the WebSocket upgrade.
 func (h *Handler) Acknowledge(c Connection) {
@@ -28,6 +37,10 @@ func (h *Handler) Acknowledge(c Connection) {
 func (h *Handler) Handle(c Connection, raw []byte) {
 	var msg IncomingMessage
 	if err := json.Unmarshal(raw, &msg); err != nil {
+		h.tap().Emit(TapEvent{
+			Kind: TapError, AppID: c.App().ID, SocketID: c.ID(),
+			Message: string(raw), Detail: "malformed message: " + err.Error(),
+		})
 		c.Send(errorPayload(4001, "Malformed message"))
 		return
 	}
@@ -53,6 +66,10 @@ func (h *Handler) handlePusherEvent(c Connection, msg IncomingMessage) {
 	case "subscribe":
 		payload, err := decodeSubscribe(msg.Data)
 		if err != nil {
+			h.tap().Emit(TapEvent{
+				Kind: TapSubscribeFailed, AppID: c.App().ID, SocketID: c.ID(),
+				Message: string(msg.Data), Detail: "malformed subscribe payload: " + err.Error(),
+			})
 			c.Send(errorPayload(4001, "Malformed subscribe payload"))
 			return
 		}
@@ -64,6 +81,10 @@ func (h *Handler) handlePusherEvent(c Connection, msg IncomingMessage) {
 		}
 		h.unsubscribe(c, payload.Channel)
 	default:
+		h.tap().Emit(TapEvent{
+			Kind: TapError, AppID: c.App().ID, SocketID: c.ID(),
+			Detail: "unknown pusher event: " + event,
+		})
 		c.Send(errorPayload(4001, "Unknown pusher event: "+event))
 	}
 }
@@ -72,6 +93,10 @@ func (h *Handler) subscribe(c Connection, p SubscribePayload) {
 	ch := h.Channels.FindOrCreate(c.App().ID, p.Channel)
 	success, cached, broadcast, err := ch.Subscribe(c, p.Auth, p.ChannelData)
 	if err != nil {
+		h.tap().Emit(TapEvent{
+			Kind: TapSubscribeFailed, AppID: c.App().ID, SocketID: c.ID(),
+			Channel: p.Channel, Detail: err.Error(),
+		})
 		var ae *authError
 		if errors.As(err, &ae) {
 			c.Send(errorPayload(ae.Code(), ae.Message()))
@@ -80,6 +105,9 @@ func (h *Handler) subscribe(c Connection, p SubscribePayload) {
 		}
 		return
 	}
+	h.tap().Emit(TapEvent{
+		Kind: TapSubscribe, AppID: c.App().ID, SocketID: c.ID(), Channel: p.Channel,
+	})
 	c.Send(success)
 	if cached != "" {
 		c.Send(cached)
@@ -95,6 +123,9 @@ func (h *Handler) unsubscribe(c Connection, channelName string) {
 	if ch == nil {
 		return
 	}
+	h.tap().Emit(TapEvent{
+		Kind: TapUnsubscribe, AppID: c.App().ID, SocketID: c.ID(), Channel: channelName,
+	})
 	msg, empty := ch.Unsubscribe(c)
 	if msg != "" {
 		ch.Broadcast(msg, c.ID())
@@ -109,25 +140,50 @@ func (h *Handler) unsubscribe(c Connection, channelName string) {
 // and must respect the accept_client_events_from setting.
 func (h *Handler) handleClientEvent(c Connection, msg IncomingMessage) {
 	app := c.App()
+
+	// Every rejection below is silent on the wire — the client gets no error
+	// frame and no delivery, which is near-impossible to debug from the
+	// outside. Mirror the reason to the tap instead.
+	blocked := func(reason string) {
+		h.tap().Emit(TapEvent{
+			Kind: TapClientEventBlocked, AppID: app.ID, SocketID: c.ID(),
+			Channel: msg.Channel, Message: msg.Event, Detail: reason,
+		})
+	}
+
 	if app.AcceptClientEventsFrom == "none" {
+		blocked("client events disabled for this app (accept_client_events_from=none)")
 		return
 	}
 	if msg.Channel == "" {
+		blocked("no channel on client event")
 		return
 	}
 	ch := h.Channels.Find(app.ID, msg.Channel)
-	if ch == nil || !ch.HasSubscriber(c.ID()) {
+	if ch == nil {
+		blocked("channel does not exist")
+		return
+	}
+	if !ch.HasSubscriber(c.ID()) {
+		blocked("connection is not subscribed to this channel")
 		return
 	}
 	kind := classify(msg.Channel)
 	if !kind.isPrivate() {
-		return // client events only allowed on private/presence
+		blocked("client events are only allowed on private/presence channels")
+		return
 	}
 	if app.AcceptClientEventsFrom == "members" && !kind.isPresence() && !strings.HasPrefix(msg.Channel, "private-") {
 		// "members" means must be member of a presence channel; private also ok per Reverb default
 	}
 
 	out := formatBroadcast(msg.Event, msg.Data, msg.Channel)
+	// Emitted before the fan-out so the inspector shows cause (this socket sent
+	// it) immediately above effect (the resulting TapBroadcast).
+	h.tap().Emit(TapEvent{
+		Kind: TapClientEvent, AppID: app.ID, SocketID: c.ID(),
+		Channel: msg.Channel, Message: out,
+	})
 	ch.Broadcast(out, c.ID())
 }
 
