@@ -38,6 +38,10 @@ type Server struct {
 	Audit     *AuditLog     // nil = no audit persistence (no SQL backend)
 	Log       *slog.Logger
 	StartedAt time.Time
+	// Version is the running binary's build version, surfaced in the UI and in
+	// GET {prefix}/api/meta so clients can feature-detect. Empty renders as
+	// "unknown" rather than blank.
+	Version string
 
 	loginLimit *LoginLimiter
 	tmpls      *template.Template // never executed directly — see loadTemplates

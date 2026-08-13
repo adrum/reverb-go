@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
@@ -77,8 +78,9 @@ func run() error {
 	flag.BoolVar(&verbose, "v", false, "verbose logging")
 	flag.Parse()
 
+	build := resolveBuildInfo(version, commit, date, debug.ReadBuildInfo)
 	if showVersion {
-		fmt.Printf("reverb-go %s (commit %s, built %s)\n", version, commit, date)
+		fmt.Println(build)
 		return nil
 	}
 
@@ -221,7 +223,7 @@ func run() error {
 
 		adminSrv := &admin.Server{
 			Prefix: adminPrefix, Apps: store, Channels: channels, Registry: registry,
-			Metrics: metrics, Auth: auth, Log: log,
+			Metrics: metrics, Auth: auth, Log: log, Version: build.Version,
 		}
 		if inspectorOn {
 			adminSrv.Tap = tap

@@ -174,8 +174,18 @@ func channelType(ch interface {
 
 // --- meta -----------------------------------------------------------------
 
+// version never returns an empty string: a blank field in the UI reads as a
+// rendering bug, whereas "unknown" reads as what it is.
+func (s *Server) version() string {
+	if s.Version == "" {
+		return "unknown"
+	}
+	return s.Version
+}
+
 func (s *Server) apiMeta(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
+		"version":    s.version(),
 		"prefix":     s.Prefix,
 		"auth_mode":  s.Auth.Mode.String(),
 		"inspector":  s.Tap != nil,

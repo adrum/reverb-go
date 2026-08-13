@@ -58,10 +58,14 @@ changelog:
     - title: Other
       order: 999
   filters:
+    # `[(:]` so scoped subjects are excluded too. The group regexes above
+    # already accept both forms, and without it `docs(pusher):` slips past this
+    # filter and lands in "Other" while a bare `docs:` is dropped.
     exclude:
-      - "^docs:"
-      - "^test:"
-      - "^chore:"
+      - "^docs[(:]"
+      - "^test[(:]"
+      - "^chore[(:]"
+      - "^ci[(:]"
       - "merge conflict"
 
 brews:

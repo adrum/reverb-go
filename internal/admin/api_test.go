@@ -104,6 +104,27 @@ func TestAPI_EmptyTokenNeverAuthenticates(t *testing.T) {
 	}
 }
 
+func TestAPI_MetaReportsVersion(t *testing.T) {
+	s, url := newAPITestServer(t, "tok")
+	s.Version = "v1.2.3"
+
+	_, body := apiCall(t, url, "GET", "/meta", "tok", nil)
+	if body["version"] != "v1.2.3" {
+		t.Fatalf("version = %v, want v1.2.3", body["version"])
+	}
+}
+
+// A blank version must not render as an empty field — clients and the UI both
+// read that as a bug rather than as missing build metadata.
+func TestAPI_MetaVersionFallsBackToUnknown(t *testing.T) {
+	_, url := newAPITestServer(t, "tok") // Version left unset
+
+	_, body := apiCall(t, url, "GET", "/meta", "tok", nil)
+	if body["version"] != "unknown" {
+		t.Fatalf("version = %v, want unknown", body["version"])
+	}
+}
+
 // Open mode leaves the HTML UI unauthenticated, but a configured token must
 // still gate the API — otherwise setting one is a silent no-op.
 func TestAPI_TokenGatesAPIEvenInOpenMode(t *testing.T) {
