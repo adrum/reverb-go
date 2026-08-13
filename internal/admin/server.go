@@ -40,7 +40,8 @@ type Server struct {
 	StartedAt time.Time
 
 	loginLimit *LoginLimiter
-	tmpls      *template.Template
+	tmpls      *template.Template // never executed directly — see loadTemplates
+	fragments  *template.Template // pre-cloned set for standalone partials
 }
 
 // Mount registers admin routes onto the given mux.
@@ -126,6 +127,19 @@ func (s *Server) loadTemplates() error {
 		}
 	}
 	s.tmpls = t
+
+	// s.tmpls must never be executed directly. html/template escapes and locks
+	// a whole template set the first time any member runs, and a locked set
+	// can't be cloned — so one execution would break every subsequent
+	// renderPage with `cannot Clone "" after it has executed`. Fragment
+	// handlers get their own clone, taken here while the root is still
+	// pristine; re-executing that clone is fine, it's only cloning-after-exec
+	// that's forbidden.
+	frag, err := t.Clone()
+	if err != nil {
+		return fmt.Errorf("clone fragment templates: %w", err)
+	}
+	s.fragments = frag
 	return nil
 }
 
@@ -147,23 +161,6 @@ func (s *Server) base(title string, r *http.Request) baseData {
 		InspectorOn: s.Tap != nil,
 		AuditOn:     s.Audit != nil && s.Audit.db != nil,
 		CSRF:        s.Auth.CSRFToken(r),
-	}
-}
-
-func (s *Server) render(w http.ResponseWriter, pageTpl string, data any) {
-	// Compose: pick which content template to use by re-parsing the layout
-	// together with this page's content block.
-	tmpl, err := s.tmpls.Clone()
-	if err != nil {
-		http.Error(w, err.Error(), 500)
-		return
-	}
-	// The page-specific file has already been parsed and registered the
-	// `content` template. Executing `layout` from this clone picks it up.
-	_ = pageTpl
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := tmpl.ExecuteTemplate(w, "layout", data); err != nil {
-		s.Log.Warn("render", "err", err)
 	}
 }
 
@@ -287,7 +284,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSparkline(w http.ResponseWriter, r *http.Request) {
 	snap := s.Metrics.Snapshot()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := s.tmpls.ExecuteTemplate(w, "sparkline", snap); err != nil {
+	if err := s.fragments.ExecuteTemplate(w, "sparkline", snap); err != nil {
 		s.Log.Warn("sparkline", "err", err)
 	}
 }
