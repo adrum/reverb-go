@@ -173,9 +173,13 @@ func (h *Handler) handleClientEvent(c Connection, msg IncomingMessage) {
 		blocked("client events are only allowed on private/presence channels")
 		return
 	}
-	if app.AcceptClientEventsFrom == "members" && !kind.isPresence() && !strings.HasPrefix(msg.Channel, "private-") {
-		// "members" means must be member of a presence channel; private also ok per Reverb default
-	}
+	// "all" and "members" are deliberately equivalent. Both permit client events
+	// on private and presence channels, and the HasSubscriber check above already
+	// guarantees the sender is a member of the channel it is publishing to — so
+	// there is nothing left for "members" to tighten. Only "none" disables client
+	// events. The three values exist for config compatibility with Reverb;
+	// narrowing "members" to presence-only would silently break client events on
+	// private- channels for everyone, since "members" is the default.
 
 	out := formatBroadcast(msg.Event, msg.Data, msg.Channel)
 	// Emitted before the fan-out so the inspector shows cause (this socket sent
