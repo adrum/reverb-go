@@ -71,6 +71,13 @@ func (s *Server) Mount(mux *http.ServeMux) error {
 		mux.HandleFunc(s.Prefix+"/oidc/callback", s.OIDC.HandleCallback(s.Prefix))
 	}
 
+	// JSON API. Mounted before the HTML routes because its prefix is more
+	// specific than the catch-all below, and it needs different auth failure
+	// behaviour (401 JSON, not a redirect to a login page).
+	apiMux := http.NewServeMux()
+	s.mountAPI(apiMux)
+	mux.Handle(s.Prefix+"/api/", s.Auth.APIMiddleware(apiMux))
+
 	// Authenticated routes.
 	protected := http.NewServeMux()
 	protected.HandleFunc(s.Prefix+"/", s.handleDashboard)

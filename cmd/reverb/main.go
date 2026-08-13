@@ -207,6 +207,17 @@ func run() error {
 			log.Warn("REVERB_ADMIN_USER ignored because REVERB_OIDC_ISSUER is set; OIDC mode wins by design")
 		}
 		auth := admin.NewAuth(basicUser, basicPass, oidcOn)
+		auth.APIToken = os.Getenv("REVERB_ADMIN_API_TOKEN")
+
+		// The admin API can read every app secret and mint new ones, so an
+		// unauthenticated admin surface reachable off-box is a credential leak,
+		// not just an information leak. Default config is local-only, so warn
+		// rather than refuse.
+		if !auth.Enabled() && auth.APIToken == "" && !isLoopbackBind(cfg.Server.Host, cfg.Server.Socket) {
+			log.Warn("admin UI and API are unauthenticated and bound to a non-loopback address — anyone who can reach this port can read and rotate app secrets",
+				"bind", cfg.Server.Host, "prefix", adminPrefix,
+				"fix", "set REVERB_ADMIN_USER/REVERB_ADMIN_PASSWORD, REVERB_ADMIN_API_TOKEN, or --admin-disabled")
+		}
 
 		adminSrv := &admin.Server{
 			Prefix: adminPrefix, Apps: store, Channels: channels, Registry: registry,
@@ -232,7 +243,12 @@ func run() error {
 		if err := adminSrv.Mount(mux); err != nil {
 			return fmt.Errorf("admin mount: %w", err)
 		}
-		log.Info("admin UI", "prefix", adminPrefix, "mode", auth.Mode.String(), "inspector", inspectorOn)
+		log.Info("admin UI", "prefix", adminPrefix, "mode", auth.Mode.String(),
+			"inspector", inspectorOn, "api_token", auth.APIToken != "")
+		if auth.Mode == admin.ModeOpen && auth.APIToken != "" {
+			log.Info("admin API requires a bearer token; the HTML UI remains open",
+				"api", adminPrefix+"/api")
+		}
 	}
 
 	useTLS := cfg.Server.TLSCert != "" && cfg.Server.TLSKey != ""
@@ -334,6 +350,22 @@ func listenUnix(path string, mode os.FileMode) (net.Listener, error) {
 		return nil, fmt.Errorf("chmod socket: %w", err)
 	}
 	return l, nil
+}
+
+// isLoopbackBind reports whether the server is reachable only from this
+// machine. A unix socket qualifies; so does an explicit loopback host. An empty
+// host means "all interfaces", which does not.
+func isLoopbackBind(host, socket string) bool {
+	if socket != "" {
+		return true
+	}
+	if host == "" {
+		return false
+	}
+	if ip := net.ParseIP(strings.Trim(host, "[]")); ip != nil {
+		return ip.IsLoopback()
+	}
+	return strings.EqualFold(host, "localhost")
 }
 
 // readOIDCConfig reads REVERB_OIDC_* env vars. Returns (cfg, false) when the

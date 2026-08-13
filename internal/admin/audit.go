@@ -9,13 +9,13 @@ import (
 
 // AuditEvent is one row in the audit log.
 type AuditEvent struct {
-	ID       int64
-	Time     time.Time
-	Subject  string // who: subject from the session ("admin", "alice@example.com", "anonymous")
-	Action   string // what: app.create, app.update, app.delete, conn.kick, conn.terminate, login.ok, login.fail
-	Target   string // on what: app ID, socket ID, user ID, ""
-	IP       string
-	Note     string
+	ID      int64     `json:"id"`
+	Time    time.Time `json:"time"`
+	Subject string    `json:"subject"` // who: session subject ("admin", "alice@example.com", "api-token", "anonymous")
+	Action  string    `json:"action"`  // what: app.create, app.update, app.delete, app.secret.rotate, conn.kick, conn.terminate, login.ok, login.fail
+	Target  string    `json:"target"`  // on what: app ID, socket ID, user ID, ""
+	IP      string    `json:"ip"`
+	Note    string    `json:"note"`
 }
 
 // AuditLog persists admin actions when a SQL backend is available. When the
@@ -121,6 +121,11 @@ func (s *Server) recordAudit(r *http.Request, action, target, note string) {
 		return
 	}
 	subject := s.Auth.Subject(r)
+	if subject == "" && TokenAuthed(r) {
+		// Bearer callers have no session; distinguishing them from an
+		// unauthenticated open-mode action is the point of the audit trail.
+		subject = "api-token"
+	}
 	if subject == "" {
 		subject = "anonymous"
 	}

@@ -1,10 +1,12 @@
 package admin
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -43,6 +45,11 @@ type Auth struct {
 	Mode     AuthMode
 	User     string // basic mode only
 	Password string // basic mode only
+
+	// APIToken, when set, authenticates JSON API requests via
+	// `Authorization: Bearer <token>`. It is orthogonal to Mode: the UI can be
+	// OIDC-gated while scripts use a token. Empty means no token auth.
+	APIToken string
 
 	mu       sync.RWMutex
 	sessions map[string]session
@@ -176,6 +183,60 @@ func (a *Auth) Authenticated(r *http.Request) bool {
 		return true
 	}
 	return a.Subject(r) != ""
+}
+
+// CheckAPIToken verifies an `Authorization: Bearer <token>` header against
+// APIToken in constant time. Always false when no token is configured — an
+// unset token must never authenticate anything.
+func (a *Auth) CheckAPIToken(r *http.Request) bool {
+	if a.APIToken == "" {
+		return false
+	}
+	const prefix = "Bearer "
+	h := r.Header.Get("Authorization")
+	if len(h) <= len(prefix) || !strings.EqualFold(h[:len(prefix)], prefix) {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(h[len(prefix):]), []byte(a.APIToken)) == 1
+}
+
+type ctxKey int
+
+// ctxTokenAuthed marks a request as bearer-authenticated. Mutating API
+// handlers use it to decide whether CSRF applies: a cross-origin page can make
+// the browser send cookies, but it can't make it send an Authorization header.
+const ctxTokenAuthed ctxKey = iota
+
+// TokenAuthed reports whether APIMiddleware authenticated this request with a
+// bearer token rather than a session cookie.
+func TokenAuthed(r *http.Request) bool {
+	v, _ := r.Context().Value(ctxTokenAuthed).(bool)
+	return v
+}
+
+// APIMiddleware gates the JSON API. Unlike Middleware it never redirects —
+// a 303 to an HTML login page is useless to a script — and it additionally
+// accepts a bearer token.
+//
+// Configuring a token gates the API even in open mode, where the HTML UI stays
+// unauthenticated. Anything else would make setting REVERB_ADMIN_API_TOKEN on
+// an otherwise-open server a silent no-op, which is the opposite of what an
+// operator typing the word "token" expects.
+func (a *Auth) APIMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if a.CheckAPIToken(r) {
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxTokenAuthed, true)))
+			return
+		}
+		if a.Authenticated(r) && !(a.Mode == ModeOpen && a.APIToken != "") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("WWW-Authenticate", `Bearer realm="reverb admin api"`)
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":"unauthorized: send a session cookie or Authorization: Bearer <token>"}` + "\n"))
+	})
 }
 
 // Middleware redirects unauthenticated requests to the prefix's /login route.
