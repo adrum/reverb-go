@@ -28,6 +28,7 @@ type fakeReverb struct {
 
 	published []map[string]any // bodies received by the Pusher events endpoint
 	created   []map[string]any
+	patched   []map[string]any
 	deleted   []string
 }
 
@@ -36,8 +37,10 @@ func newFakeReverb() *fakeReverb {
 		inspector: true,
 		apps: []App{{
 			ID: "demo", Key: "demokey", Secret: "demosecret",
+			PingInterval: 60, ActivityTimeout: 30, MaxMessageSize: 10000,
 			AllowedOrigins: []string{"*"}, AcceptClientEventsFrom: "members",
-			Source: "db", Connections: 1, Channels: 1,
+			RateLimiting: &RateLimit{Enabled: true, MaxAttempts: 60, DecaySeconds: 60},
+			Source:       "db", Connections: 1, Channels: 1,
 		}},
 		channels:    []Channel{{AppID: "demo", Name: "orders", Type: "public", Subscribers: 1}},
 		connections: []Connection{{AppID: "demo", SocketID: "1.1", ConnectedAt: time.Now(), LastSeen: time.Now(), Channels: []string{"orders"}}},
@@ -94,6 +97,26 @@ func (f *fakeReverb) start(t *testing.T) *Client {
 			ID: fmt.Sprint(in["app_id"]), Key: fmt.Sprint(in["key"]), Secret: fmt.Sprint(in["secret"]),
 			Source: "db",
 		})
+	})
+	mux.HandleFunc("PATCH /_reverb/api/apps/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var in map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.patched = append(f.patched, in)
+		if r.PathValue("id") != "demo" {
+			writeJSON(w, 409, map[string]string{"error": "application is config-backed and cannot be modified"})
+			return
+		}
+		// Echo the stored app with the patch applied, as the real API does.
+		app := f.apps[0]
+		if v, ok := in["ping_interval"]; ok {
+			app.PingInterval = int(v.(float64))
+		}
+		if v, ok := in["accept_client_events_from"]; ok {
+			app.AcceptClientEventsFrom = v.(string)
+		}
+		writeJSON(w, 200, app)
 	})
 	mux.HandleFunc("DELETE /_reverb/api/apps/{id}", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
@@ -297,6 +320,122 @@ func TestCreateAppRespectsSuppliedCredentials(t *testing.T) {
 
 	if out.App.Key != "mykey" || out.App.Secret != "mysecret" {
 		t.Fatalf("supplied credentials were overwritten: %+v", out.App)
+	}
+}
+
+// An agent asked to change a timeout has to be able to read the current one,
+// so the full configuration must come back — including rate limiting.
+func TestListAppsExposesFullConfiguration(t *testing.T) {
+	cs := session(t, newFakeReverb().start(t))
+
+	var apps []App
+	call(t, cs, "list_apps", nil, &apps)
+	if len(apps) != 1 {
+		t.Fatalf("want 1 app, got %d", len(apps))
+	}
+	a := apps[0]
+	if a.PingInterval != 60 || a.ActivityTimeout != 30 || a.MaxMessageSize != 10000 {
+		t.Fatalf("tunables missing from the view: %+v", a)
+	}
+	if a.AcceptClientEventsFrom != "members" {
+		t.Fatalf("accept_client_events_from = %q", a.AcceptClientEventsFrom)
+	}
+	if a.RateLimiting == nil || !a.RateLimiting.Enabled || a.RateLimiting.MaxAttempts != 60 {
+		t.Fatalf("rate limiting not surfaced: %+v", a.RateLimiting)
+	}
+}
+
+func TestCreateAppAcceptsFullConfiguration(t *testing.T) {
+	f := newFakeReverb()
+	cs := session(t, f.start(t))
+
+	call(t, cs, "create_app", map[string]any{
+		"app_id": "shop", "ping_interval": 30, "activity_timeout": 15,
+		"max_message_size": 2048, "max_connections": 100,
+		"accept_client_events_from": "none",
+		"allowed_origins":           []string{"*.test"},
+		"rate_limiting": map[string]any{
+			"enabled": true, "max_attempts": 10, "decay_seconds": 30, "terminate_on_limit": true,
+		},
+	}, nil)
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	got := f.created[0]
+	for key, want := range map[string]any{
+		"ping_interval": 30.0, "activity_timeout": 15.0,
+		"max_message_size": 2048.0, "max_connections": 100.0,
+		"accept_client_events_from": "none",
+	} {
+		if got[key] != want {
+			t.Errorf("%s = %v, want %v", key, got[key], want)
+		}
+	}
+	rl, ok := got["rate_limiting"].(map[string]any)
+	if !ok || rl["max_attempts"] != 10.0 || rl["terminate_on_limit"] != true {
+		t.Fatalf("rate_limiting not forwarded: %v", got["rate_limiting"])
+	}
+}
+
+// Omitted fields must not be sent at all — the admin API applies its own
+// defaults for absent keys, and a zero would override them.
+func TestCreateAppOmitsUnsetTunables(t *testing.T) {
+	f := newFakeReverb()
+	cs := session(t, f.start(t))
+
+	call(t, cs, "create_app", map[string]any{"app_id": "shop"}, nil)
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, key := range []string{"ping_interval", "activity_timeout", "max_message_size", "max_connections", "rate_limiting"} {
+		if _, present := f.created[0][key]; present {
+			t.Errorf("%q was sent despite not being supplied; the server's default would be overridden", key)
+		}
+	}
+}
+
+func TestUpdateAppSendsOnlySuppliedFields(t *testing.T) {
+	f := newFakeReverb()
+	cs := session(t, f.start(t))
+
+	var out appWithEnv
+	call(t, cs, "update_app", map[string]any{"app_id": "demo", "ping_interval": 15}, &out)
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	patch := f.patched[0]
+	if patch["ping_interval"] != 15.0 {
+		t.Fatalf("ping_interval = %v", patch["ping_interval"])
+	}
+	if len(patch) != 1 {
+		t.Fatalf("patch should carry only the supplied field, got %v", patch)
+	}
+	if out.App.PingInterval != 15 {
+		t.Fatalf("updated app not returned: %+v", out.App)
+	}
+	if out.App.AcceptClientEventsFrom != "members" {
+		t.Fatalf("unsupplied field was clobbered: %+v", out.App)
+	}
+}
+
+func TestUpdateAppRejectsEmptyPatch(t *testing.T) {
+	cs := session(t, newFakeReverb().start(t))
+
+	res := call(t, cs, "update_app", map[string]any{"app_id": "demo"}, nil)
+	if !res.IsError {
+		t.Fatal("expected an error when no fields were supplied")
+	}
+}
+
+func TestUpdateAppSurfacesReadOnlyConflict(t *testing.T) {
+	cs := session(t, newFakeReverb().start(t))
+
+	res := call(t, cs, "update_app", map[string]any{"app_id": "config-app", "ping_interval": 15}, nil)
+	if !res.IsError {
+		t.Fatal("expected a conflict for a config-backed app")
+	}
+	if !strings.Contains(errText(res), "config-backed") {
+		t.Fatalf("error should explain why: %q", errText(res))
 	}
 }
 

@@ -123,6 +123,32 @@ type createAppInput struct {
 	Key            string   `json:"key,omitempty" jsonschema:"public key clients connect with; generated when omitted"`
 	Secret         string   `json:"secret,omitempty" jsonschema:"signing secret; generated when omitted"`
 	AllowedOrigins []string `json:"allowed_origins,omitempty" jsonschema:"origin patterns such as *.test; defaults to * (any origin)"`
+
+	// Tunables. Omitted fields take the server's defaults (ping 60s, activity
+	// timeout 30s, max message 10000 bytes, client events from members).
+	PingInterval           int        `json:"ping_interval,omitempty" jsonschema:"seconds between server pings"`
+	ActivityTimeout        int        `json:"activity_timeout,omitempty" jsonschema:"seconds of silence before a socket is dropped"`
+	MaxMessageSize         int        `json:"max_message_size,omitempty" jsonschema:"bytes per client message"`
+	MaxConnections         *int       `json:"max_connections,omitempty" jsonschema:"cap on concurrent connections; omit for unlimited"`
+	AcceptClientEventsFrom string     `json:"accept_client_events_from,omitempty" jsonschema:"all, members or none"`
+	RateLimiting           *RateLimit `json:"rate_limiting,omitempty" jsonschema:"per-connection message rate limit"`
+}
+
+// updateAppInput uses pointers so an omitted field is left alone rather than
+// reset to zero — the difference between "don't touch max_connections" and
+// "make it unlimited".
+type updateAppInput struct {
+	AppID string `json:"app_id"`
+
+	Key                    *string    `json:"key,omitempty"`
+	Secret                 *string    `json:"secret,omitempty" jsonschema:"set a specific secret; use rotate_app_secret to generate one"`
+	AllowedOrigins         *[]string  `json:"allowed_origins,omitempty" jsonschema:"replaces the whole list"`
+	PingInterval           *int       `json:"ping_interval,omitempty"`
+	ActivityTimeout        *int       `json:"activity_timeout,omitempty"`
+	MaxMessageSize         *int       `json:"max_message_size,omitempty"`
+	MaxConnections         *int       `json:"max_connections,omitempty" jsonschema:"0 or less means unlimited"`
+	AcceptClientEventsFrom *string    `json:"accept_client_events_from,omitempty" jsonschema:"all, members or none"`
+	RateLimiting           *RateLimit `json:"rate_limiting,omitempty" jsonschema:"replaces the whole block"`
 }
 
 type appWithEnv struct {
@@ -164,10 +190,47 @@ func registerAppTools(s *mcp.Server, c *Client) {
 			"key":    orGenerated(in.Key, 10),
 			"secret": orGenerated(in.Secret, 20),
 		}
-		if len(in.AllowedOrigins) > 0 {
-			payload["allowed_origins"] = in.AllowedOrigins
-		}
+		// Only send what was asked for; the server fills the rest with its
+		// documented defaults, and sending zeroes would override them.
+		putIf(payload, "allowed_origins", in.AllowedOrigins, len(in.AllowedOrigins) > 0)
+		putIf(payload, "ping_interval", in.PingInterval, in.PingInterval != 0)
+		putIf(payload, "activity_timeout", in.ActivityTimeout, in.ActivityTimeout != 0)
+		putIf(payload, "max_message_size", in.MaxMessageSize, in.MaxMessageSize != 0)
+		putIf(payload, "max_connections", in.MaxConnections, in.MaxConnections != nil)
+		putIf(payload, "accept_client_events_from", in.AcceptClientEventsFrom, in.AcceptClientEventsFrom != "")
+		putIf(payload, "rate_limiting", in.RateLimiting, in.RateLimiting != nil)
+
 		app, err := c.CreateApp(ctx, payload)
+		if err != nil {
+			return fail[appWithEnv]("%v", err)
+		}
+		return ok(appWithEnv{App: app, Env: envBlock(app, c.BaseURL)})
+	})
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name: "update_app",
+		Description: "Change settings on an existing app — origins, timeouts, connection cap, client-event policy, " +
+			"rate limiting. Only the fields you supply are changed. Apps with read_only=true come from config files " +
+			"and will be refused; move them to the database to edit them.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateAppInput) (*mcp.CallToolResult, appWithEnv, error) {
+		if strings.TrimSpace(in.AppID) == "" {
+			return fail[appWithEnv]("app_id is required")
+		}
+		patch := map[string]any{}
+		putIf(patch, "key", in.Key, in.Key != nil)
+		putIf(patch, "secret", in.Secret, in.Secret != nil)
+		putIf(patch, "allowed_origins", in.AllowedOrigins, in.AllowedOrigins != nil)
+		putIf(patch, "ping_interval", in.PingInterval, in.PingInterval != nil)
+		putIf(patch, "activity_timeout", in.ActivityTimeout, in.ActivityTimeout != nil)
+		putIf(patch, "max_message_size", in.MaxMessageSize, in.MaxMessageSize != nil)
+		putIf(patch, "max_connections", in.MaxConnections, in.MaxConnections != nil)
+		putIf(patch, "accept_client_events_from", in.AcceptClientEventsFrom, in.AcceptClientEventsFrom != nil)
+		putIf(patch, "rate_limiting", in.RateLimiting, in.RateLimiting != nil)
+		if len(patch) == 0 {
+			return fail[appWithEnv]("nothing to change; supply at least one field besides app_id")
+		}
+
+		app, err := c.UpdateApp(ctx, in.AppID, patch)
 		if err != nil {
 			return fail[appWithEnv]("%v", err)
 		}
@@ -200,6 +263,15 @@ func registerAppTools(s *mcp.Server, c *Client) {
 }
 
 func boolPtr(b bool) *bool { return &b }
+
+// putIf adds a key only when the caller actually supplied it. The admin API
+// rejects unknown fields and applies defaults for absent ones, so sending a
+// zero value is meaningfully different from sending nothing.
+func putIf(m map[string]any, key string, val any, present bool) {
+	if present {
+		m[key] = val
+	}
+}
 
 func orGenerated(v string, n int) string {
 	if strings.TrimSpace(v) != "" {

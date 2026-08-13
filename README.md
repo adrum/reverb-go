@@ -429,8 +429,15 @@ you've changed those. Each has a matching flag.
 | `diagnose` | Runs the checks a human would when events aren't arriving, and returns findings worst-first |
 | `watch_events` | Listens for a few seconds and returns what happened — including the rejections that are silent on the wire |
 | `publish_test_event` | Sends a signed event to prove the server-to-client path |
-| `list_apps` / `create_app` / `rotate_app_secret` / `delete_app` | Provisioning; create and rotate return a ready-to-paste `.env` block |
+| `list_apps` / `create_app` / `update_app` / `rotate_app_secret` / `delete_app` | Provisioning and configuration; create, update and rotate return a ready-to-paste `.env` block |
 | `list_channels` / `list_connections` | Live state |
+
+`create_app` and `update_app` cover the full app configuration — origins,
+ping interval, activity timeout, max message size, connection cap, client-event
+policy and rate limiting — and `update_app` changes only the fields you pass.
+Apps from env / YAML / `--laravel-config` are visible with `read_only: true`
+and refuse writes with a 409; the MCP server never edits config files, so
+changing those still means editing the file and restarting.
 
 The tools are deliberately not a 1:1 mirror of the JSON API — an agent can
 already curl that. `watch_events` exists because an agent can't usefully hold

@@ -47,21 +47,31 @@ func NewClient(baseURL, prefix, path, token string) *Client {
 
 func (c *Client) apiURL(p string) string { return c.BaseURL + c.Prefix + "/api" + p }
 
-// App mirrors the admin API's app view.
+// App mirrors the admin API's app view. Every configurable field is included:
+// an agent asked to change a timeout has to be able to see the current one.
 type App struct {
-	ID                     string   `json:"app_id"`
-	Key                    string   `json:"key"`
-	Secret                 string   `json:"secret"`
-	PingInterval           int      `json:"ping_interval"`
-	ActivityTimeout        int      `json:"activity_timeout"`
-	MaxMessageSize         int      `json:"max_message_size"`
-	MaxConnections         *int     `json:"max_connections,omitempty"`
-	AllowedOrigins         []string `json:"allowed_origins"`
-	AcceptClientEventsFrom string   `json:"accept_client_events_from"`
-	Source                 string   `json:"source"`
-	ReadOnly               bool     `json:"read_only"`
-	Connections            int      `json:"connections"`
-	Channels               int      `json:"channels"`
+	ID                     string     `json:"app_id"`
+	Key                    string     `json:"key"`
+	Secret                 string     `json:"secret"`
+	PingInterval           int        `json:"ping_interval"`
+	ActivityTimeout        int        `json:"activity_timeout"`
+	MaxMessageSize         int        `json:"max_message_size"`
+	MaxConnections         *int       `json:"max_connections,omitempty"`
+	AllowedOrigins         []string   `json:"allowed_origins"`
+	AcceptClientEventsFrom string     `json:"accept_client_events_from"`
+	RateLimiting           *RateLimit `json:"rate_limiting,omitempty"`
+	Source                 string     `json:"source"`
+	ReadOnly               bool       `json:"read_only"`
+	Connections            int        `json:"connections"`
+	Channels               int        `json:"channels"`
+}
+
+// RateLimit mirrors the app's rate_limiting block.
+type RateLimit struct {
+	Enabled          bool `json:"enabled"`
+	MaxAttempts      int  `json:"max_attempts,omitempty" jsonschema:"messages allowed per window, per connection"`
+	DecaySeconds     int  `json:"decay_seconds,omitempty" jsonschema:"length of the window in seconds"`
+	TerminateOnLimit bool `json:"terminate_on_limit,omitempty" jsonschema:"close the socket instead of dropping the message"`
 }
 
 type Channel struct {
