@@ -10,6 +10,12 @@ to be a drop-in replacement at both wire boundaries:
   any other Pusher-protocol client connects to `/app/{key}` and behaves
   exactly as it would against PHP Reverb.
 
+On top of that it adds an operational layer PHP Reverb has no equivalent of:
+a built-in admin UI, a [JSON API](#admin-json-api) for managing apps and
+rotating secrets from scripts, and a live event inspector that surfaces the
+failures — rejected subscribes, dropped client events — that are otherwise
+silent on the wire.
+
 HMAC signing, channel auth, presence semantics, cache channels, client
 events, and Redis pub/sub fan-out are all wire-compatible with the upstream
 PHP implementation. No Laravel-side changes required.
@@ -311,11 +317,89 @@ and darwin/arm64 on every push.
   sessions" form. Drill into <kbd>View individual sessions</kbd> for a
   per-socket table with origin, idle time, subscribed channels, and a kick
   button per row.
-- **Inspector** *(feature flag: `--inspector`)* — live broadcast tap
-  rendered as an SSE-streamed table. Off by default because it adds one
-  channel send per broadcast.
+- **Inspector** *(feature flag: `--inspector`)* — live event tap rendered as
+  an SSE-streamed table, filterable by channel prefix and event kind. Off by
+  default because it adds one channel send per observed event. Kinds:
+
+  | Kind | Meaning |
+  | --- | --- |
+  | `connect` / `disconnect` | socket lifecycle; `detail` carries the origin / close reason |
+  | `subscribe` / `unsubscribe` | successful subscription changes |
+  | `subscribe-failed` | rejected subscribe — bad HMAC, bad `channel_data`; reason in `detail` |
+  | `client-event` | an accepted inbound `client-*` event |
+  | `client-event-blocked` | a client event dropped silently, with the reason why |
+  | `broadcast` | an outbound frame delivered to a channel |
+  | `rate-limited` | a message dropped (or the socket closed) by the rate limiter |
+  | `error` | malformed frame, unknown app key, disallowed origin, connection limit |
+
+  The failure kinds are the point: all of them are silent on the wire, so
+  without the tap a client that never receives events looks identical to one
+  that was never sent any.
+
 - **Audit** *(automatic when `--db` is set)* — last 200 admin actions with
   subject, action, target, IP, and note.
+
+## Admin JSON API
+
+Everything the UI can do, without forms — at `{admin-prefix}/api`, default
+`/_reverb/api`. This is separate from the Pusher-compatible API, which
+authenticates per-app with the app's own secret and therefore cannot manage
+the app list itself.
+
+```bash
+export REVERB_ADMIN_API_TOKEN='a-long-random-string'
+B=http://127.0.0.1:8080/_reverb/api
+H="Authorization: Bearer $REVERB_ADMIN_API_TOKEN"
+
+curl -s $B/apps -H "$H"
+curl -s -X POST $B/apps -H "$H" -d '{"app_id":"shop","key":"sk","secret":"ss"}'
+curl -s -X POST $B/apps/shop/rotate-secret -H "$H"
+curl -sN $B/events -H "$H"          # live event stream (needs --inspector)
+```
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/meta` | auth mode, uptime, feature flags, CSRF token |
+| GET / POST | `/apps` | list · create (201) |
+| GET / PATCH / DELETE | `/apps/{id}` | fetch · partial update · delete (204) |
+| POST | `/apps/{id}/rotate-secret` | issues a new secret |
+| GET | `/apps/{id}/channels`, `/apps/{id}/connections` | per-app live state |
+| POST | `/apps/{id}/users/{userID}/terminate` | drop a presence user's sockets |
+| GET | `/channels`, `/connections` | across all apps |
+| POST | `/connections/kick` | body `{"app_id","socket_id"}` |
+| GET | `/metrics` | counters plus the per-second ring buffer |
+| GET | `/audit` | `?limit=` (default 200, max 1000); 404 without `--db` |
+| GET | `/events` | SSE tap stream; only when `--inspector` is set |
+
+Collections come back as `{"data": [...]}`, errors as `{"error": "..."}`, and
+empty collections as `[]` rather than `null`. Status codes: 400 malformed JSON
+or unknown field · 401 bad auth · 403 missing CSRF · 404 unknown app or
+endpoint · 409 read-only or duplicate · 422 validation.
+
+**Authentication.** Either a `Authorization: Bearer $REVERB_ADMIN_API_TOKEN`
+header or the admin session cookie. The API answers 401 with JSON rather than
+redirecting to the HTML login page. Cookie-authenticated *mutations* also need
+an `X-CSRF-Token` header, whose value comes from `GET /meta`; bearer requests
+skip CSRF, since a browser will not attach an `Authorization` header
+cross-origin. Setting a token gates the API even in open-access mode, where the
+HTML UI stays unauthenticated — configuring a token is never a no-op.
+
+**Config-backed apps are read-only.** Apps from `REVERB_APP_*`, YAML, or
+`--laravel-config` report `"read_only": true` and reject writes with 409. Only
+`"source": "db"` apps are mutable, which means **`--db` is required for the
+create/update/delete endpoints to persist** — without it writes land in an
+in-memory store and are lost on restart.
+
+**Rotating a secret does not disconnect anyone.** Clients authenticate the
+socket with the app *key*, so live connections survive. What breaks at once is
+anything that signs with the secret — server-side publishing and
+private/presence channel auth — and there is no grace window. Update the
+Laravel side's `REVERB_APP_SECRET` as part of the same operation.
+
+The API returns app secrets in plaintext, because wiring up a client is the
+whole point. Treat the token as equivalent to full credential access; the
+server logs a warning at startup if the admin surface is unauthenticated on a
+non-loopback bind.
 
 ## Configuration reference
 
@@ -350,6 +434,7 @@ so existing Reverb deployments can drop these straight in.
 | `REVERB_SCALING_CHANNEL` | `reverb` | Redis pub/sub channel name |
 | `REDIS_URL` / `REDIS_HOST` / `REDIS_PORT` / `REDIS_USERNAME` / `REDIS_PASSWORD` / `REDIS_DB` | — | Redis connection |
 | `REVERB_ADMIN_USER` / `REVERB_ADMIN_PASSWORD` | — | Basic auth for admin UI |
+| `REVERB_ADMIN_API_TOKEN` | — | Bearer token for the admin JSON API; gates it even in open mode |
 | `REVERB_OIDC_ISSUER` | — | OIDC IdP issuer URL (presence enables OIDC mode) |
 | `REVERB_OIDC_CLIENT_ID` / `_CLIENT_SECRET` / `_REDIRECT_URL` | — | OAuth2 client config |
 | `REVERB_OIDC_SCOPES` | `openid email profile` | Extra space- or comma-separated scopes |
@@ -371,9 +456,9 @@ so existing Reverb deployments can drop these straight in.
 --socket-mode <octal>     File mode for the unix socket (default 0600)
 --pubsub-format json|php  Redis envelope format (default json)
 --db <dsn>                Database DSN for dynamic apps (SQLite or Postgres)
---admin-prefix <prefix>   Admin UI URL prefix (default /_reverb)
---admin-disabled          Disable admin UI completely
---inspector               Enable live broadcast inspector (feature flag)
+--admin-prefix <prefix>   Admin UI + JSON API URL prefix (default /_reverb)
+--admin-disabled          Disable admin UI and JSON API completely
+--inspector               Enable the live event inspector (feature flag)
 --version                 Print version and exit
 -v                        Verbose logging
 ```
@@ -500,6 +585,15 @@ OIDC tests stand up a fake IdP in-process). Coverage:
   flow with rate limiting, CSRF enforcement on every POST, app CRUD with
   read-only enforcement on config-backed entries, inspector SSE delivery,
   audit log persistence.
+- **Admin JSON API** — bearer and cookie auth (including the rule that an
+  empty token never authenticates and a configured one gates open mode),
+  CSRF on cookie mutations, app CRUD and secret rotation, PATCH leaving
+  unsupplied fields untouched, 409 on config-backed writes with no mutation
+  of the underlying entry, JSON 404s, and bearer access to the event stream.
+- **Event tap** — every emitted kind, the reason attached to each silently
+  blocked client event, ordering of an inbound client event against the
+  broadcast it causes, connection lifecycle and handshake rejections from the
+  WebSocket layer, and that a disabled tap records nothing at all.
 - **OIDC** — full code flow against an in-process fake IdP: happy path,
   email/domain/group allowlist enforcement, forged ID token rejection,
   invalid-state rejection, missing-allowlist refusal at construction.
