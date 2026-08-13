@@ -97,6 +97,14 @@ func (h *Handler) subscribe(c Connection, p SubscribePayload) {
 			Kind: TapSubscribeFailed, AppID: c.App().ID, SocketID: c.ID(),
 			Channel: p.Channel, Detail: err.Error(),
 		})
+		// FindOrCreate ran before auth was checked, so a rejected subscribe
+		// would otherwise leave an empty channel behind — visible in the
+		// channel list and the admin UI as a subscriber-less ghost, and
+		// creatable by any unauthenticated client. Drop it if we made it and
+		// nobody else has joined since.
+		if ch.Count() == 0 {
+			h.Channels.Remove(c.App().ID, p.Channel)
+		}
 		var ae *authError
 		if errors.As(err, &ae) {
 			c.Send(errorPayload(ae.Code(), ae.Message()))

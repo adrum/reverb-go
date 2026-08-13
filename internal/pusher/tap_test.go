@@ -149,6 +149,45 @@ func TestTapRecordsFailedPrivateSubscribe(t *testing.T) {
 	}
 }
 
+// A rejected subscribe must not leave the channel it tried to join sitting in
+// the channel list. Otherwise any unauthenticated client can populate the
+// admin UI with empty channels just by guessing names.
+func TestFailedSubscribeLeavesNoEmptyChannel(t *testing.T) {
+	h, _, conn := newTappedHandler(t)
+
+	handle(h, conn, map[string]any{
+		"event": "pusher:subscribe",
+		"data": map[string]any{
+			"channel": "private-chan",
+			"auth":    "key-1:not-a-valid-signature",
+		},
+	})
+
+	if ch := h.Channels.Find("app-1", "private-chan"); ch != nil {
+		t.Fatalf("channel still present after a rejected subscribe (%d subscribers)", ch.Count())
+	}
+}
+
+// But a rejection must not evict a channel other connections are using.
+func TestFailedSubscribeKeepsChannelWithOtherSubscribers(t *testing.T) {
+	h, _, conn := newTappedHandler(t)
+	ch := h.Channels.FindOrCreate("app-1", "private-chan")
+	incumbent := &tapConn{id: "sock-2", app: conn.app}
+	auth := "key-1:" + channelSignature(conn.app.Secret, incumbent.ID(), "private-chan", "")
+	if _, _, _, err := ch.Subscribe(incumbent, auth, ""); err != nil {
+		t.Fatalf("setup subscribe failed: %v", err)
+	}
+
+	handle(h, conn, map[string]any{
+		"event": "pusher:subscribe",
+		"data":  map[string]any{"channel": "private-chan", "auth": "key-1:bad"},
+	})
+
+	if h.Channels.Find("app-1", "private-chan") == nil {
+		t.Fatal("a rejected subscribe removed a channel that still had a subscriber")
+	}
+}
+
 func TestTapRecordsBlockedClientEventReason(t *testing.T) {
 	cases := []struct {
 		name    string
