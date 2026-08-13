@@ -32,6 +32,16 @@ var (
 )
 
 func main() {
+	// Subcommands are matched before flag parsing so `reverb mcp --url ...`
+	// doesn't collide with the server's own flag set.
+	if len(os.Args) > 1 && os.Args[1] == "mcp" {
+		build := resolveBuildInfo(version, commit, date, debug.ReadBuildInfo)
+		if err := runMCP(os.Args[2:], build); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)

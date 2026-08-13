@@ -401,6 +401,48 @@ whole point. Treat the token as equivalent to full credential access; the
 server logs a warning at startup if the admin surface is unauthenticated on a
 non-loopback bind.
 
+## MCP server for AI agents
+
+`reverb mcp` speaks the Model Context Protocol over stdio, so an agent can
+provision apps and debug a running server directly.
+
+```bash
+claude mcp add reverb -- reverb mcp
+```
+
+Or by hand, in `.mcp.json` / `claude_desktop_config.json`:
+
+```json
+{"mcpServers": {"reverb": {"command": "reverb", "args": ["mcp"],
+  "env": {"REVERB_URL": "http://127.0.0.1:8080"}}}}
+```
+
+It's a client of the daemon, not the daemon itself — an stdio MCP server is
+spawned by the agent while reverb runs separately — so point it at the server
+with `REVERB_URL` (default `http://127.0.0.1:8080`), plus
+`REVERB_ADMIN_PREFIX`, `REVERB_SERVER_PATH` and `REVERB_ADMIN_API_TOKEN` if
+you've changed those. Each has a matching flag.
+
+| Tool | What it's for |
+| --- | --- |
+| `server_status` | Is reverb up, what version, how many connections |
+| `diagnose` | Runs the checks a human would when events aren't arriving, and returns findings worst-first |
+| `watch_events` | Listens for a few seconds and returns what happened — including the rejections that are silent on the wire |
+| `publish_test_event` | Sends a signed event to prove the server-to-client path |
+| `list_apps` / `create_app` / `rotate_app_secret` / `delete_app` | Provisioning; create and rotate return a ready-to-paste `.env` block |
+| `list_channels` / `list_connections` | Live state |
+
+The tools are deliberately not a 1:1 mirror of the JSON API — an agent can
+already curl that. `watch_events` exists because an agent can't usefully hold
+an SSE stream open across a turn, and `diagnose` exists because knowing *which*
+four checks to run is most of the skill. Both need `--inspector`; without it
+they say so rather than returning nothing.
+
+A typical exchange: *"my OrderShipped event isn't reaching the browser"* →
+`diagnose` → `1 subscribe-failed event(s) — Connection is unauthorized
+(channel private-billing)`, with the fix pointing at the broadcasting auth
+route and `REVERB_APP_SECRET`.
+
 ## Configuration reference
 
 Three sources, applied in order; later overrides earlier:
@@ -460,6 +502,9 @@ so existing Reverb deployments can drop these straight in.
 --admin-disabled          Disable admin UI and JSON API completely
 --inspector               Enable the live event inspector (feature flag)
 --version                 Print version and exit
+
+Subcommands:
+  reverb mcp                Serve MCP over stdio for AI agents (see above)
 -v                        Verbose logging
 ```
 
