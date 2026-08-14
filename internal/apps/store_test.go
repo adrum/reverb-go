@@ -21,8 +21,8 @@ func TestSQLiteStore_CRUD(t *testing.T) {
 		AllowedOrigins: []string{"https://example.com"},
 		MaxMessageSize: 5000, MaxConnections: &mc,
 		AcceptClientEventsFrom: "members",
-		RateLimiting: &RateLimiting{Enabled: true, MaxAttempts: 30, DecaySeconds: 60},
-		Options:      map[string]any{"host": "demo.test"},
+		RateLimiting:           &RateLimiting{Enabled: true, MaxAttempts: 30, DecaySeconds: 60},
+		Options:                map[string]any{"host": "demo.test"},
 	}
 	if err := s.Create(in); err != nil {
 		t.Fatalf("create: %v", err)
@@ -103,8 +103,8 @@ func runStoreContract(t *testing.T, s Store) {
 		AllowedOrigins: []string{"https://example.com"},
 		MaxMessageSize: 5000, MaxConnections: &mc,
 		AcceptClientEventsFrom: "members",
-		RateLimiting: &RateLimiting{Enabled: true, MaxAttempts: 30, DecaySeconds: 60},
-		Options:      map[string]any{"host": "demo.test"},
+		RateLimiting:           &RateLimiting{Enabled: true, MaxAttempts: 30, DecaySeconds: 60},
+		Options:                map[string]any{"host": "demo.test"},
 	}
 	if err := s.Create(in); err != nil {
 		t.Fatalf("create: %v", err)
@@ -133,10 +133,10 @@ func runStoreContract(t *testing.T, s Store) {
 
 func TestRouteDSN(t *testing.T) {
 	cases := map[string]string{
-		"sqlite:///tmp/x.db":                 "sqlite",
-		"file:/tmp/x.db?cache=shared":        "sqlite",
-		"/tmp/x.db":                          "sqlite",
-		"postgres://u:p@h/d":                 "postgres",
+		"sqlite:///tmp/x.db":                   "sqlite",
+		"file:/tmp/x.db?cache=shared":          "sqlite",
+		"/tmp/x.db":                            "sqlite",
+		"postgres://u:p@h/d":                   "postgres",
 		"postgresql://u:p@h/d?sslmode=disable": "postgres",
 	}
 	for dsn, want := range cases {

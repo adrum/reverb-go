@@ -14,8 +14,8 @@ type Merged struct {
 
 	// keyCache lets FindByKey resolve in O(1) without scanning both stores.
 	// Refreshed lazily on miss; small enough that staleness is harmless.
-	mu      sync.RWMutex
-	byKey   map[string]*Application
+	mu    sync.RWMutex
+	byKey map[string]*Application
 }
 
 func NewMerged(static, mutable Store) *Merged {
