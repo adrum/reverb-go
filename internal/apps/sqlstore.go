@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // postgres driver
@@ -86,6 +88,17 @@ func Open(dsn string) (*SQLStore, error) {
 	if err != nil {
 		return nil, err
 	}
+	// SQLite will not create a missing parent directory: it reports
+	// "unable to open database file (14)" and says nothing about which path or
+	// why, which is a genuinely awful thing to hand someone whose server is
+	// crash-looping. Create the directory, and if that fails, name it.
+	if d.name == sqliteDialect.name {
+		if dir := sqliteDir(conn); dir != "" {
+			if err := os.MkdirAll(dir, 0o750); err != nil {
+				return nil, fmt.Errorf("create directory for sqlite database %s: %w", dir, err)
+			}
+		}
+	}
 	db, err := sql.Open(d.driver, conn)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", d.name, err)
@@ -99,6 +112,28 @@ func Open(dsn string) (*SQLStore, error) {
 		return nil, fmt.Errorf("init %s schema: %w", d.name, err)
 	}
 	return &SQLStore{db: db, d: d}, nil
+}
+
+// sqliteDir is the directory holding the database file named by a SQLite DSN.
+// Empty for in-memory databases and for a bare filename with no directory part,
+// neither of which needs one created.
+func sqliteDir(conn string) string {
+	path := conn
+	// "file:" DSNs may carry query parameters (file:app.db?_pragma=…).
+	if rest, ok := strings.CutPrefix(path, "file:"); ok {
+		path = rest
+	}
+	if i := strings.IndexByte(path, '?'); i >= 0 {
+		path = path[:i]
+	}
+	if path == "" || path == ":memory:" || strings.Contains(path, ":memory:") {
+		return ""
+	}
+	dir := filepath.Dir(path)
+	if dir == "." || dir == string(filepath.Separator) {
+		return ""
+	}
+	return dir
 }
 
 func routeDSN(dsn string) (dialect, string, error) {
