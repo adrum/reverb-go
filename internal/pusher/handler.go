@@ -33,6 +33,12 @@ func (h *Handler) Acknowledge(c Connection) {
 	}, ""))
 }
 
+// invalidMessage is what Reverb answers for anything it can't act on: a
+// malformed frame, an unparsable subscribe payload, or an unknown pusher
+// event. The 42xx range tells a Pusher client to reconnect immediately,
+// where the 40xx we used to send told it to give up for good.
+const invalidMessage = "Invalid message format"
+
 // Handle processes one decoded incoming message.
 func (h *Handler) Handle(c Connection, raw []byte) {
 	var msg IncomingMessage
@@ -41,7 +47,7 @@ func (h *Handler) Handle(c Connection, raw []byte) {
 			Kind: TapError, AppID: c.App().ID, SocketID: c.ID(),
 			Message: string(raw), Detail: "malformed message: " + err.Error(),
 		})
-		c.Send(errorPayload(4001, "Malformed message"))
+		c.Send(errorPayload(4200, invalidMessage))
 		return
 	}
 
@@ -70,7 +76,7 @@ func (h *Handler) handlePusherEvent(c Connection, msg IncomingMessage) {
 				Kind: TapSubscribeFailed, AppID: c.App().ID, SocketID: c.ID(),
 				Message: string(msg.Data), Detail: "malformed subscribe payload: " + err.Error(),
 			})
-			c.Send(errorPayload(4001, "Malformed subscribe payload"))
+			c.Send(errorPayload(4200, invalidMessage))
 			return
 		}
 		h.subscribe(c, payload)
@@ -85,7 +91,10 @@ func (h *Handler) handlePusherEvent(c Connection, msg IncomingMessage) {
 			Kind: TapError, AppID: c.App().ID, SocketID: c.ID(),
 			Detail: "unknown pusher event: " + event,
 		})
-		c.Send(errorPayload(4001, "Unknown pusher event: "+event))
+		// Reverb answers every unhandled message with the same generic error;
+		// the specific reason goes to the tap, where it helps without changing
+		// what the client sees.
+		c.Send(errorPayload(4200, invalidMessage))
 	}
 }
 
@@ -121,7 +130,8 @@ func (h *Handler) subscribe(c Connection, p SubscribePayload) {
 		c.Send(cached)
 	}
 	if broadcast != "" {
-		// Broadcast member_added to *others* on the channel.
+		// member_added goes to *others* on the channel, and must not become a
+		// cache channel's stored payload.
 		ch.Broadcast(broadcast, c.ID())
 	}
 }
