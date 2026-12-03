@@ -186,7 +186,7 @@ func (h *Handler) handleClientEvent(c Connection, msg IncomingMessage) {
 	}
 
 	ch := h.Channels.Find(app.ID, msg.Channel)
-	var senderUserID string
+	var senderUserID json.RawMessage
 	if accept == "members" {
 		// The only check Reverb makes is membership of the named channel —
 		// public channels included. It does not require private or presence.
@@ -223,7 +223,7 @@ func (h *Handler) handleClientEvent(c Connection, msg IncomingMessage) {
 // Reverb adds the sender's presence user_id when it has one, which is how a
 // receiver knows who is typing without trusting the payload. Public-channel
 // senders have no user_id, so the field is omitted.
-func formatWhisper(event string, data json.RawMessage, channel, userID string) string {
+func formatWhisper(event string, data json.RawMessage, channel string, userID json.RawMessage) string {
 	out := map[string]any{"event": event, "channel": channel}
 	if len(data) > 0 {
 		var s string
@@ -233,7 +233,9 @@ func formatWhisper(event string, data json.RawMessage, channel, userID string) s
 			out["data"] = string(data)
 		}
 	}
-	if userID != "" {
+	if len(userID) > 0 {
+		// Raw, so the member's own type survives — Reverb echoes the id as
+		// the client supplied it.
 		out["user_id"] = userID
 	}
 	b, _ := json.Marshal(out)

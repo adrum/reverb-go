@@ -306,6 +306,108 @@ func TestAcceptClientEventsFromAllSkipsMembership(t *testing.T) {
 	}
 }
 
+// joinPresenceRaw subscribes with channel_data written verbatim, so a test
+// can control the JSON type of user_id.
+func joinPresenceRaw(t *testing.T, h *Handler, conn *recConn, channel, channelData string) {
+	t.Helper()
+	auth := "key-1:" + channelSignature(conn.app.Secret, conn.ID(), channel, channelData)
+	send(t, h, conn, map[string]any{"event": "pusher:subscribe", "data": map[string]any{
+		"channel": channel, "auth": auth, "channel_data": channelData,
+	}})
+}
+
+// Reverb echoes each member's user_id in the type the client sent, so a
+// presence list can legitimately be [1,"2"]. Collapsing them to strings
+// breaks a front end comparing member.id === 1.
+func TestPresenceIdsKeepTheirJSONType(t *testing.T) {
+	h, numeric := conformanceEnv(t)
+	textual := &recConn{id: "sock-2", app: numeric.app}
+
+	joinPresenceRaw(t, h, numeric, "presence-team", `{"user_id":1,"user_info":{"name":"Taylor"}}`)
+	joinPresenceRaw(t, h, textual, "presence-team", `{"user_id":"2","user_info":{"name":"Jess"}}`)
+
+	// The second member's subscription_succeeded lists both.
+	frame := textual.last(t)
+	presence := frame["data"].(map[string]any)["presence"].(map[string]any)
+	ids := presence["ids"].([]any)
+	if len(ids) != 2 {
+		t.Fatalf("ids = %v, want two members", ids)
+	}
+	var sawNumber, sawString bool
+	for _, id := range ids {
+		switch v := id.(type) {
+		case float64:
+			sawNumber = v == 1
+		case string:
+			sawString = v == "2"
+		}
+	}
+	if !sawNumber || !sawString {
+		t.Fatalf("ids = %v, want the number 1 and the string \"2\"", ids)
+	}
+	// hash is a JSON object, so its keys are strings either way.
+	if _, ok := presence["hash"].(map[string]any)["1"]; !ok {
+		t.Fatalf("hash = %v, want it keyed by \"1\"", presence["hash"])
+	}
+}
+
+// A user_id past 2^53 must survive: decoding it through a float64 would
+// silently round it.
+func TestLargePresenceIdIsNotRounded(t *testing.T) {
+	h, conn := conformanceEnv(t)
+	const big = "9007199254740993" // 2^53 + 1
+
+	joinPresenceRaw(t, h, conn, "presence-team", `{"user_id":`+big+`}`)
+
+	// Read the frame as text: decoding to float64 here would lose it too.
+	raw := conn.sent[len(conn.sent)-1]
+	if !strings.Contains(raw, big) {
+		t.Fatalf("subscription payload lost the id: %s", raw)
+	}
+}
+
+// member_added echoes the channel_data as sent, and member_removed reports
+// the id in its original type.
+func TestPresenceNoticesKeepTheIDType(t *testing.T) {
+	h, first := conformanceEnv(t)
+	second := &recConn{id: "sock-2", app: first.app}
+	joinPresenceRaw(t, h, first, "presence-team", `{"user_id":1,"user_info":{"name":"Taylor"}}`)
+	joinPresenceRaw(t, h, second, "presence-team", `{"user_id":2}`)
+
+	added := first.last(t)
+	if added["event"] != "pusher_internal:member_added" {
+		t.Fatalf("first member received %v", added["event"])
+	}
+	if got := added["data"].(map[string]any)["user_id"]; got != float64(2) {
+		t.Fatalf("member_added user_id = %#v, want the number 2", got)
+	}
+
+	send(t, h, second, map[string]any{"event": "pusher:unsubscribe", "data": map[string]any{"channel": "presence-team"}})
+	removed := first.last(t)
+	if removed["event"] != "pusher_internal:member_removed" {
+		t.Fatalf("first member received %v", removed["event"])
+	}
+	if got := removed["data"].(map[string]any)["user_id"]; got != float64(2) {
+		t.Fatalf("member_removed user_id = %#v, want the number 2", got)
+	}
+}
+
+// And a whisper carries the sender's id in that same type.
+func TestWhisperUserIDKeepsItsType(t *testing.T) {
+	h, taylor := conformanceEnv(t)
+	jess := &recConn{id: "sock-2", app: taylor.app}
+	joinPresenceRaw(t, h, taylor, "presence-chat", `{"user_id":1}`)
+	joinPresenceRaw(t, h, jess, "presence-chat", `{"user_id":2}`)
+
+	send(t, h, taylor, map[string]any{
+		"event": "client-typing", "channel": "presence-chat", "data": map[string]any{},
+	})
+
+	if got := jess.last(t)["user_id"]; got != float64(1) {
+		t.Fatalf("user_id = %#v, want the number 1", got)
+	}
+}
+
 // A bare cache- channel is public in Reverb (ChannelBroker maps it to
 // CacheChannel, which extends the plain Channel). Only the private- and
 // presence- cache variants need a signature. We used to classify every cache

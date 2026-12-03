@@ -52,11 +52,19 @@ func (k channelKind) isCache() bool {
 }
 
 // subscriber tracks per-connection state on a channel.
+//
+// A presence user_id is kept twice: userID is the canonical string used as a
+// map key for member dedup and lookups, and userIDRaw is the exact JSON the
+// client sent. Reverb echoes the client's own type back — ids come out as
+// [1,"2"] when one member joined with a number and another with a string —
+// so collapsing everything to a string would break a front end comparing
+// member.id === 1, and would round a user_id too large for a float64.
 type subscriber struct {
-	conn Connection
-	// data is the parsed channel_data (presence channels only).
-	userID   string
-	userInfo any
+	conn       Connection
+	userID     string
+	userIDRaw  json.RawMessage
+	userInfo   json.RawMessage
+	channelRaw string // the channel_data as sent, echoed in member_added
 }
 
 // Channel is a single named channel. Safe for concurrent use.
@@ -91,20 +99,19 @@ func (c *Channel) Subscribe(conn Connection, auth, data string) (success, cached
 	}
 
 	sub := &subscriber{conn: conn}
-	var presenceData map[string]any
+	var presenceData map[string]json.RawMessage
 	if c.kind.isPresence() && data != "" {
+		// Decoded as raw messages so the exact bytes of user_id survive — a
+		// detour through float64 would round a large integer id.
 		if err := json.Unmarshal([]byte(data), &presenceData); err != nil {
 			return "", "", "", &authError{code: 4000, msg: "Invalid channel_data"}
 		}
 		if uid, ok := presenceData["user_id"]; ok {
-			switch v := uid.(type) {
-			case string:
-				sub.userID = v
-			case float64:
-				sub.userID = jsonNumberString(v)
-			}
+			sub.userIDRaw = uid
+			sub.userID = canonicalUserID(uid)
 		}
 		sub.userInfo = presenceData["user_info"]
+		sub.channelRaw = data
 	}
 
 	c.mu.Lock()
@@ -140,10 +147,11 @@ func (c *Channel) Subscribe(conn Connection, auth, data string) (success, cached
 
 	// Presence member_added is broadcast to *other* subscribers.
 	if c.kind.isPresence() && !alreadyHadUser && sub.userID != "" {
-		memberData, _ := json.Marshal(presenceData)
+		// The channel_data is echoed exactly as sent, which is both what
+		// Reverb does and the only way the member's own types survive.
 		broadcast = string(mustJSON(map[string]any{
 			"event":   "pusher_internal:member_added",
-			"data":    string(memberData),
+			"data":    sub.channelRaw,
 			"channel": c.name,
 		}))
 	}
@@ -176,7 +184,7 @@ func (c *Channel) Unsubscribe(conn Connection) (broadcast string, removed bool) 
 	if c.kind.isPresence() && sub.userID != "" && !userStillSubscribed {
 		broadcast = string(mustJSON(map[string]any{
 			"event":   "pusher_internal:member_removed",
-			"data":    string(mustJSON(map[string]any{"user_id": sub.userID})),
+			"data":    string(mustJSON(map[string]json.RawMessage{"user_id": sub.userIDRaw})),
 			"channel": c.name,
 		}))
 	}
@@ -229,14 +237,14 @@ func (c *Channel) broadcast(message string, exceptSocketID string, cacheable boo
 }
 
 // UserIDForConnection returns the presence user_id this socket subscribed
-// with, or "" on a channel that carries no member data.
-func (c *Channel) UserIDForConnection(socketID string) string {
+// with, in its original JSON form, or nil on a channel with no member data.
+func (c *Channel) UserIDForConnection(socketID string) json.RawMessage {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	if s, ok := c.subs[socketID]; ok {
-		return s.userID
+		return s.userIDRaw
 	}
-	return ""
+	return nil
 }
 
 func (c *Channel) HasSubscriber(socketID string) bool {
@@ -271,8 +279,10 @@ func (c *Channel) Count() int {
 func (c *Channel) presenceSnapshot() map[string]any {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	seen := make(map[string]any, len(c.subs))
-	ids := make([]string, 0, len(c.subs))
+	// hash is a JSON object, so its keys are strings whatever the id's own
+	// type; ids is an array and keeps each member's type as sent.
+	seen := make(map[string]json.RawMessage, len(c.subs))
+	ids := make([]json.RawMessage, 0, len(c.subs))
 	for _, s := range c.subs {
 		if s.userID == "" {
 			continue
@@ -280,14 +290,30 @@ func (c *Channel) presenceSnapshot() map[string]any {
 		if _, dup := seen[s.userID]; dup {
 			continue
 		}
-		seen[s.userID] = s.userInfo
-		ids = append(ids, s.userID)
+		info := s.userInfo
+		if len(info) == 0 {
+			info = json.RawMessage("null")
+		}
+		seen[s.userID] = info
+		ids = append(ids, s.userIDRaw)
 	}
 	return map[string]any{
 		"count": len(ids),
 		"ids":   ids,
 		"hash":  seen,
 	}
+}
+
+// canonicalUserID reduces a raw JSON user_id to the string used as a map key.
+// A quoted string loses its quotes; anything else is used verbatim, so the
+// number 1 and the string "1" collide — exactly as they do in Reverb, where
+// both end up as the same PHP array key.
+func canonicalUserID(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	return string(raw)
 }
 
 // ConnectionsForUser returns all connections subscribed to this presence
@@ -307,19 +333,20 @@ func (c *Channel) ConnectionsForUser(userID string) []Connection {
 
 // UserIDs returns the set of distinct presence user IDs (used by the
 // presence-users HTTP endpoint).
-func (c *Channel) UserIDs() []string {
+func (c *Channel) UserIDs() []json.RawMessage {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	seen := make(map[string]struct{}, len(c.subs))
+	out := make([]json.RawMessage, 0, len(c.subs))
 	for _, s := range c.subs {
 		if s.userID == "" {
 			continue
 		}
+		if _, dup := seen[s.userID]; dup {
+			continue
+		}
 		seen[s.userID] = struct{}{}
-	}
-	out := make([]string, 0, len(seen))
-	for id := range seen {
-		out = append(out, id)
+		out = append(out, s.userIDRaw)
 	}
 	return out
 }
@@ -330,21 +357,11 @@ type authError struct {
 	msg  string
 }
 
-func (e *authError) Error() string { return e.msg }
-func (e *authError) Code() int     { return e.code }
+func (e *authError) Error() string   { return e.msg }
+func (e *authError) Code() int       { return e.code }
 func (e *authError) Message() string { return e.msg }
 
 func mustJSON(v any) []byte {
 	b, _ := json.Marshal(v)
 	return b
-}
-
-// jsonNumberString renders an integer-valued float64 without a trailing ".0".
-func jsonNumberString(f float64) string {
-	if f == float64(int64(f)) {
-		b, _ := json.Marshal(int64(f))
-		return string(b)
-	}
-	b, _ := json.Marshal(f)
-	return string(b)
 }

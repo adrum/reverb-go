@@ -268,10 +268,12 @@ func (s *HTTPServer) handleChannelUsers(w http.ResponseWriter, app *apps.Applica
 		http.Error(w, "channel not found", http.StatusNotFound)
 		return
 	}
+	// Each id is echoed in the type the member joined with, so a numeric
+	// user_id comes back as a number rather than a quoted string.
 	ids := ch.UserIDs()
-	users := make([]map[string]string, 0, len(ids))
+	users := make([]map[string]json.RawMessage, 0, len(ids))
 	for _, id := range ids {
-		users = append(users, map[string]string{"id": id})
+		users = append(users, map[string]json.RawMessage{"id": id})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"users": users})
 }
