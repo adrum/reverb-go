@@ -98,7 +98,7 @@ func (s *WSServer) rejectHandshake(w http.ResponseWriter, r *http.Request, appID
 }
 
 func (s *WSServer) serve(ctx context.Context, ws *websocket.Conn, app *apps.Application, origin string) {
-	conn := newWSConnection(ctx, ws, app, origin, s.Metrics)
+	conn := newWSConnection(ctx, ws, app, origin, s.Metrics, s.Log)
 	s.Registry.Add(conn)
 	s.Tap.Emit(pusher.TapEvent{
 		Kind: pusher.TapConnect, AppID: app.ID, SocketID: conn.ID(), Detail: origin,

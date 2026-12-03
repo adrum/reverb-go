@@ -23,10 +23,12 @@ import (
 // protocol is ever reached.
 
 type tapEnv struct {
-	t      *testing.T
-	app    *apps.Application
-	server *httptest.Server
-	tap    *pusher.Tap
+	t        *testing.T
+	app      *apps.Application
+	server   *httptest.Server
+	tap      *pusher.Tap
+	channels *pusher.ChannelManager
+	registry *pusher.Registry
 }
 
 func newTapEnv(t *testing.T, app *apps.Application) *tapEnv {
@@ -48,7 +50,7 @@ func newTapEnv(t *testing.T, app *apps.Application) *tapEnv {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	return &tapEnv{t: t, app: app, server: srv, tap: tap}
+	return &tapEnv{t: t, app: app, server: srv, tap: tap, channels: channels, registry: registry}
 }
 
 func tapTestApp() *apps.Application {
