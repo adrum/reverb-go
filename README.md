@@ -469,7 +469,8 @@ so existing Reverb deployments can drop these straight in.
 | `REVERB_SERVER_HOST` | `0.0.0.0` | Bind host |
 | `REVERB_SERVER_PORT` | `8080` | Bind port |
 | `REVERB_SERVER_PATH` | (empty) | URL prefix for all routes |
-| `REVERB_MAX_REQUEST_SIZE` | `10000` | Max HTTP request body size |
+| `REVERB_MAX_REQUEST_SIZE` | `10000` | Max API request body in bytes; over it answers 413 |
+| `REVERB_AUTH_TIMESTAMP_GRACE` | `0` (off) | Reject a signed API request older than N seconds. Reverb doesn't check the timestamp, so this is off by default; Pusher's convention is `600` |
 | `REVERB_TLS_CERT` / `REVERB_TLS_KEY` | — | Standalone TLS cert + key |
 | `REVERB_SOCKET` | — | Unix socket path; mutually exclusive with TLS |
 | `REVERB_SOCKET_MODE` | `0600` | Octal file mode for the unix socket |
@@ -642,6 +643,12 @@ OIDC tests stand up a fake IdP in-process). Coverage:
   CSRF on cookie mutations, app CRUD and secret rotation, PATCH leaving
   unsupplied fields untouched, 409 on config-backed writes with no mutation
   of the underlying entry, JSON 404s, and bearer access to the event stream.
+- **Reverb conformance** — behaviours checked against Laravel Reverb itself:
+  the 4200/4009/4301/4001/4004 error codes and when each is sent, cache
+  channels being public and surviving presence churn, whispers carrying the
+  sender's user_id and ignoring a forged one, presence ids keeping their JSON
+  type (including one past 2^53), the request-size limit, and that a slow
+  connection is dropped rather than stalling a channel.
 - **Event tap** — every emitted kind, the reason attached to each silently
   blocked client event, ordering of an inbound client event against the
   broadcast it causes, connection lifecycle and handshake rejections from the
