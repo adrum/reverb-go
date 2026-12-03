@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -140,10 +141,12 @@ func TestTap_HandshakeRejections(t *testing.T) {
 		u, _ := url.Parse(env.server.URL)
 		u.Scheme = "ws"
 		u.Path = "/app/not-a-real-key"
-		if c, _, err := websocket.Dial(ctx, u.String(), nil); err == nil {
-			_ = c.Close(websocket.StatusNormalClosure, "")
-			t.Fatal("dial with an unknown key should have failed")
+		c, _, err := websocket.Dial(ctx, u.String(), nil)
+		if err != nil {
+			t.Fatalf("the upgrade must complete so the refusal can be explained: %v", err)
 		}
+		defer c.CloseNow()
+		assertPusherError(t, ctx, c, 4001, "Application does not exist")
 
 		ev, ok := env.waitForKind(pusher.TapError, 2*time.Second)
 		if !ok {
@@ -161,10 +164,12 @@ func TestTap_HandshakeRejections(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 
-		if c, err := env.dialTap(ctx, "https://evil.test"); err == nil {
-			_ = c.Close(websocket.StatusNormalClosure, "")
-			t.Fatal("dial from a disallowed origin should have failed")
+		c, err := env.dialTap(ctx, "https://evil.test")
+		if err != nil {
+			t.Fatalf("the upgrade must complete so the refusal can be explained: %v", err)
 		}
+		defer c.CloseNow()
+		assertPusherError(t, ctx, c, 4009, "Origin not allowed")
 
 		ev, ok := env.waitForKind(pusher.TapError, 2*time.Second)
 		if !ok {
@@ -195,10 +200,12 @@ func TestTap_HandshakeRejections(t *testing.T) {
 			t.Fatal("first connection never registered")
 		}
 
-		if c, err := env.dialTap(ctx, ""); err == nil {
-			_ = c.Close(websocket.StatusNormalClosure, "")
-			t.Fatal("dial past the connection limit should have failed")
+		over, err := env.dialTap(ctx, "")
+		if err != nil {
+			t.Fatalf("the upgrade must complete so the refusal can be explained: %v", err)
 		}
+		defer over.CloseNow()
+		assertPusherError(t, ctx, over, 4004, "Application is over connection quota")
 
 		ev, ok := env.waitForKind(pusher.TapError, 2*time.Second)
 		if !ok {
@@ -295,5 +302,39 @@ func TestTap_DisabledEmitsNothingFromWS(t *testing.T) {
 
 	if got := env.tap.Recent(); len(got) != 0 {
 		t.Fatalf("disabled tap recorded %d events: %v", len(got), env.kindsSeen())
+	}
+}
+
+// assertPusherError reads one frame and checks it is the expected refusal.
+// Reverb refuses a handshake inside the protocol rather than with an HTTP
+// status, because the code tells a pusher-js client whether to retry.
+func assertPusherError(t *testing.T, ctx context.Context, c *websocket.Conn, wantCode int, wantMessage string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+
+	_, raw, err := c.Read(ctx)
+	if err != nil {
+		t.Fatalf("reading the refusal: %v", err)
+	}
+	var frame struct {
+		Event string `json:"event"`
+		Data  string `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &frame); err != nil {
+		t.Fatalf("refusal is not JSON (%s): %v", raw, err)
+	}
+	if frame.Event != "pusher:error" {
+		t.Fatalf("event = %q, want pusher:error", frame.Event)
+	}
+	var data struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal([]byte(frame.Data), &data); err != nil {
+		t.Fatalf("refusal data is not JSON (%s): %v", frame.Data, err)
+	}
+	if data.Code != wantCode || data.Message != wantMessage {
+		t.Fatalf("got %d %q, want %d %q", data.Code, data.Message, wantCode, wantMessage)
 	}
 }

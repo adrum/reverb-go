@@ -39,31 +39,27 @@ func (s *WSServer) HTTPHandler() http.Handler {
 		if i := strings.Index(key, "/"); i >= 0 {
 			key = key[:i]
 		}
-		// Handshake rejections never reach the Pusher protocol, so the client
-		// sees a bare HTTP error with no context. Mirror each to the tap.
+		// Reverb refuses a handshake inside the Pusher protocol rather than
+		// at the HTTP layer: it completes the upgrade, sends a pusher:error
+		// carrying the reason, and closes. The code is load-bearing — a
+		// pusher-js client stops retrying on 40xx — so answering an HTTP
+		// status instead left a client hammering a server that was full or
+		// misconfigured, with nothing in the console to say why.
 		app, err := s.Apps.FindByKey(key)
 		if err != nil {
-			s.Tap.Emit(pusher.TapEvent{
-				Kind: pusher.TapError, Detail: "rejected: unknown app key " + key,
-			})
-			http.Error(w, "invalid application", http.StatusUnauthorized)
+			s.rejectHandshake(w, r, "", 4001, "Application does not exist",
+				"rejected: unknown app key "+key)
 			return
 		}
 		origin := r.Header.Get("Origin")
 		if !originAllowed(origin, app.AllowedOrigins) {
-			s.Tap.Emit(pusher.TapEvent{
-				Kind: pusher.TapError, AppID: app.ID,
-				Detail: "rejected: origin not allowed: " + origin,
-			})
-			http.Error(w, "origin not allowed", http.StatusForbidden)
+			s.rejectHandshake(w, r, app.ID, 4009, "Origin not allowed",
+				"rejected: origin not allowed: "+origin)
 			return
 		}
 		if app.HasMaxConnectionLimit() && s.Registry.Count(app.ID) >= *app.MaxConnections {
-			s.Tap.Emit(pusher.TapEvent{
-				Kind: pusher.TapError, AppID: app.ID,
-				Detail: fmt.Sprintf("rejected: connection limit of %d reached", *app.MaxConnections),
-			})
-			http.Error(w, "connection limit exceeded", http.StatusServiceUnavailable)
+			s.rejectHandshake(w, r, app.ID, 4004, "Application is over connection quota",
+				fmt.Sprintf("rejected: connection limit of %d reached", *app.MaxConnections))
 			return
 		}
 
@@ -76,6 +72,29 @@ func (s *WSServer) HTTPHandler() http.Handler {
 		}
 		s.serve(r.Context(), ws, app, origin)
 	})
+}
+
+// rejectHandshake completes the upgrade only to refuse it, the way Reverb
+// does: one pusher:error frame, then a close. Falls back to an HTTP status
+// when the upgrade itself can't be completed — a non-WebSocket request, say —
+// since there's no socket to explain anything over.
+func (s *WSServer) rejectHandshake(w http.ResponseWriter, r *http.Request, appID string, code int, message, reason string) {
+	s.Tap.Emit(pusher.TapEvent{Kind: pusher.TapError, AppID: appID, Detail: reason})
+
+	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	if err != nil {
+		http.Error(w, message, http.StatusBadRequest)
+		return
+	}
+	defer ws.CloseNow() //nolint:errcheck // the client is being refused either way
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	frame := fmt.Sprintf(`{"event":"pusher:error","data":"{\"code\":%d,\"message\":\"%s\"}"}`, code, message)
+	if err := ws.Write(ctx, websocket.MessageText, []byte(frame)); err != nil {
+		return
+	}
+	_ = ws.Close(websocket.StatusNormalClosure, "")
 }
 
 func (s *WSServer) serve(ctx context.Context, ws *websocket.Conn, app *apps.Application, origin string) {
