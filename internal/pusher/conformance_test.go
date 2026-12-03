@@ -187,6 +187,125 @@ func TestPresenceCacheChannelKeepsTheLastRealEvent(t *testing.T) {
 	}
 }
 
+// joinPresence subscribes conn to a presence channel as the given user.
+func joinPresence(t *testing.T, h *Handler, conn *recConn, channel, userID string) {
+	t.Helper()
+	data := `{"user_id":"` + userID + `"}`
+	auth := "key-1:" + channelSignature(conn.app.Secret, conn.ID(), channel, data)
+	send(t, h, conn, map[string]any{"event": "pusher:subscribe", "data": map[string]any{
+		"channel": channel, "auth": auth, "channel_data": data,
+	}})
+}
+
+// Reverb adds the sender's presence user_id to a whisper, which is how a
+// receiver knows who is typing without trusting the payload.
+func TestWhisperCarriesTheSendersUserID(t *testing.T) {
+	h, taylor := conformanceEnv(t)
+	jess := &recConn{id: "sock-2", app: taylor.app}
+	joinPresence(t, h, taylor, "presence-chat", "1")
+	joinPresence(t, h, jess, "presence-chat", "2")
+
+	send(t, h, taylor, map[string]any{
+		"event": "client-typing", "channel": "presence-chat",
+		"data": map[string]any{"name": "Taylor"},
+	})
+
+	got := jess.last(t)
+	if got["event"] != "client-typing" {
+		t.Fatalf("jess received %v", got)
+	}
+	if got["user_id"] != "1" {
+		t.Fatalf("user_id = %v, want the sender's", got["user_id"])
+	}
+}
+
+// A client can't claim to be someone else: the frame is rebuilt from trusted
+// fields, so a user_id in the incoming message is discarded.
+func TestWhisperIgnoresAClientSuppliedUserID(t *testing.T) {
+	h, taylor := conformanceEnv(t)
+	jess := &recConn{id: "sock-2", app: taylor.app}
+	joinPresence(t, h, taylor, "presence-chat", "1")
+	joinPresence(t, h, jess, "presence-chat", "2")
+
+	send(t, h, taylor, map[string]any{
+		"event": "client-typing", "channel": "presence-chat",
+		"data": map[string]any{}, "user_id": "2",
+	})
+
+	if got := jess.last(t)["user_id"]; got != "1" {
+		t.Fatalf("user_id = %v, want the sender's own despite the forged field", got)
+	}
+}
+
+// Reverb requires membership of the named channel, not a private one — a
+// whisper on a public channel the sender has joined is delivered.
+func TestWhisperWorksOnAPublicChannel(t *testing.T) {
+	h, sender := conformanceEnv(t)
+	listener := &recConn{id: "sock-2", app: sender.app}
+	for _, c := range []*recConn{sender, listener} {
+		send(t, h, c, map[string]any{"event": "pusher:subscribe", "data": map[string]any{"channel": "orders"}})
+	}
+
+	send(t, h, sender, map[string]any{
+		"event": "client-typing", "channel": "orders", "data": map[string]any{"x": 1},
+	})
+
+	got := listener.last(t)
+	if got["event"] != "client-typing" {
+		t.Fatalf("listener received %v, want the whisper", got)
+	}
+	if _, present := got["user_id"]; present {
+		t.Errorf("a public-channel sender has no user_id, got %v", got["user_id"])
+	}
+}
+
+// Refusals are now told to the client, with Reverb's codes and wording.
+func TestRefusedClientEventsAnswerTheClient(t *testing.T) {
+	t.Run("client events disabled", func(t *testing.T) {
+		h, conn := conformanceEnv(t)
+		conn.app.AcceptClientEventsFrom = "none"
+		send(t, h, conn, map[string]any{"event": "pusher:subscribe", "data": map[string]any{"channel": "orders"}})
+
+		send(t, h, conn, map[string]any{"event": "client-typing", "channel": "orders", "data": map[string]any{}})
+
+		code, message := errorFrame(t, conn.last(t))
+		if code != 4301 || message != "The app does not have client messaging enabled." {
+			t.Fatalf("got %v %q", code, message)
+		}
+	})
+
+	t.Run("not a member", func(t *testing.T) {
+		h, conn := conformanceEnv(t)
+		h.Channels.FindOrCreate(conn.app.ID, "orders")
+
+		send(t, h, conn, map[string]any{"event": "client-typing", "channel": "orders", "data": map[string]any{}})
+
+		code, message := errorFrame(t, conn.last(t))
+		if code != 4009 || message != "The client is not a member of the specified channel." {
+			t.Fatalf("got %v %q", code, message)
+		}
+	})
+}
+
+// "all" skips the membership check entirely, so an outsider can whisper.
+func TestAcceptClientEventsFromAllSkipsMembership(t *testing.T) {
+	h, listener := conformanceEnv(t)
+	listener.app.AcceptClientEventsFrom = "all"
+	outsider := &recConn{id: "sock-2", app: listener.app}
+	send(t, h, listener, map[string]any{"event": "pusher:subscribe", "data": map[string]any{"channel": "orders"}})
+
+	send(t, h, outsider, map[string]any{
+		"event": "client-typing", "channel": "orders", "data": map[string]any{"x": 1},
+	})
+
+	if got := listener.last(t)["event"]; got != "client-typing" {
+		t.Fatalf("listener received %v, want the outsider's whisper", got)
+	}
+	if len(outsider.sent) != 0 {
+		t.Fatalf("the outsider was answered %v, want silence", outsider.sent)
+	}
+}
+
 // A bare cache- channel is public in Reverb (ChannelBroker maps it to
 // CacheChannel, which extends the plain Channel). Only the private- and
 // presence- cache variants need a signature. We used to classify every cache

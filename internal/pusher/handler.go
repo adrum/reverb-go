@@ -159,47 +159,57 @@ func (h *Handler) unsubscribe(c Connection, channelName string) {
 func (h *Handler) handleClientEvent(c Connection, msg IncomingMessage) {
 	app := c.App()
 
-	// Every rejection below is silent on the wire — the client gets no error
-	// frame and no delivery, which is near-impossible to debug from the
-	// outside. Mirror the reason to the tap instead.
-	blocked := func(reason string) {
+	// A refusal is told to the client as well as the tap: Reverb answers one,
+	// and a whisper that vanishes with no explanation is near-impossible to
+	// debug from the outside. The tap keeps the longer reason.
+	blocked := func(reason string, code int, clientMessage string) {
 		h.tap().Emit(TapEvent{
 			Kind: TapClientEventBlocked, AppID: app.ID, SocketID: c.ID(),
 			Channel: msg.Channel, Message: msg.Event, Detail: reason,
 		})
+		if code != 0 {
+			c.Send(errorPayload(code, clientMessage))
+		}
 	}
 
-	if app.AcceptClientEventsFrom == "none" {
-		blocked("client events disabled for this app (accept_client_events_from=none)")
+	// Reverb accepts "all" and "members"; anything else, including "none",
+	// disables client events entirely.
+	accept := app.AcceptClientEventsFrom
+	if accept != "all" && accept != "members" {
+		blocked("client events disabled for this app (accept_client_events_from="+accept+")",
+			4301, "The app does not have client messaging enabled.")
 		return
 	}
 	if msg.Channel == "" {
-		blocked("no channel on client event")
+		blocked("no channel on client event", 0, "")
 		return
 	}
-	ch := h.Channels.Find(app.ID, msg.Channel)
-	if ch == nil {
-		blocked("channel does not exist")
-		return
-	}
-	if !ch.HasSubscriber(c.ID()) {
-		blocked("connection is not subscribed to this channel")
-		return
-	}
-	kind := classify(msg.Channel)
-	if !kind.isPrivate() {
-		blocked("client events are only allowed on private/presence channels")
-		return
-	}
-	// "all" and "members" are deliberately equivalent. Both permit client events
-	// on private and presence channels, and the HasSubscriber check above already
-	// guarantees the sender is a member of the channel it is publishing to — so
-	// there is nothing left for "members" to tighten. Only "none" disables client
-	// events. The three values exist for config compatibility with Reverb;
-	// narrowing "members" to presence-only would silently break client events on
-	// private- channels for everyone, since "members" is the default.
 
-	out := formatBroadcast(msg.Event, msg.Data, msg.Channel)
+	ch := h.Channels.Find(app.ID, msg.Channel)
+	var senderUserID string
+	if accept == "members" {
+		// The only check Reverb makes is membership of the named channel —
+		// public channels included. It does not require private or presence.
+		if ch == nil || !ch.HasSubscriber(c.ID()) {
+			blocked("connection is not subscribed to this channel",
+				4009, "The client is not a member of the specified channel.")
+			return
+		}
+		senderUserID = ch.UserIDForConnection(c.ID())
+	}
+	if ch == nil {
+		// "all" with nobody subscribed: nothing to deliver to, and Reverb
+		// reports nothing either.
+		blocked("channel has no subscribers", 0, "")
+		return
+	}
+
+	// Rebuilt from trusted fields rather than relaying the client's frame, so
+	// a client can't set its own user_id and impersonate another member.
+	// Reverb rebuilds only on the "members" path and passes the raw event
+	// through under "all"; we rebuild on both, which costs an honest client
+	// nothing and closes that hole.
+	out := formatWhisper(msg.Event, msg.Data, msg.Channel, senderUserID)
 	// Emitted before the fan-out so the inspector shows cause (this socket sent
 	// it) immediately above effect (the resulting TapBroadcast).
 	h.tap().Emit(TapEvent{
@@ -207,6 +217,27 @@ func (h *Handler) handleClientEvent(c Connection, msg IncomingMessage) {
 		Channel: msg.Channel, Message: out,
 	})
 	ch.Broadcast(out, c.ID())
+}
+
+// formatWhisper builds the frame other members receive for a client event.
+// Reverb adds the sender's presence user_id when it has one, which is how a
+// receiver knows who is typing without trusting the payload. Public-channel
+// senders have no user_id, so the field is omitted.
+func formatWhisper(event string, data json.RawMessage, channel, userID string) string {
+	out := map[string]any{"event": event, "channel": channel}
+	if len(data) > 0 {
+		var s string
+		if json.Unmarshal(data, &s) == nil {
+			out["data"] = s
+		} else {
+			out["data"] = string(data)
+		}
+	}
+	if userID != "" {
+		out["user_id"] = userID
+	}
+	b, _ := json.Marshal(out)
+	return string(b)
 }
 
 // formatBroadcast emits a message in the wire shape used for direct events

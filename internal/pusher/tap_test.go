@@ -203,10 +203,12 @@ func TestTapRecordsBlockedClientEventReason(t *testing.T) {
 			wantSub: "disabled",
 		},
 		{
+			// Reverb's only check is membership, so an absent channel and an
+			// unsubscribed sender are the same refusal.
 			name:    "channel does not exist",
 			channel: "private-chan",
 			accept:  "members",
-			wantSub: "does not exist",
+			wantSub: "not subscribed",
 		},
 		{
 			name: "not subscribed to channel",
@@ -218,14 +220,12 @@ func TestTapRecordsBlockedClientEventReason(t *testing.T) {
 			wantSub: "not subscribed",
 		},
 		{
-			name: "public channel rejects client events",
-			prepare: func(h *Handler, c Connection) {
-				ch := h.Channels.FindOrCreate("app-1", "public-chan")
-				_, _, _, _ = ch.Subscribe(c, "", "")
-			},
-			channel: "public-chan",
-			accept:  "members",
-			wantSub: "private/presence",
+			// "all" skips the membership check, but an empty channel still has
+			// nobody to deliver to.
+			name:    "nobody subscribed under all",
+			channel: "private-chan",
+			accept:  "all",
+			wantSub: "no subscribers",
 		},
 	}
 

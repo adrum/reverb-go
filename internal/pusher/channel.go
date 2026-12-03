@@ -228,6 +228,17 @@ func (c *Channel) broadcast(message string, exceptSocketID string, cacheable boo
 	return len(subs)
 }
 
+// UserIDForConnection returns the presence user_id this socket subscribed
+// with, or "" on a channel that carries no member data.
+func (c *Channel) UserIDForConnection(socketID string) string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if s, ok := c.subs[socketID]; ok {
+		return s.userID
+	}
+	return ""
+}
+
 func (c *Channel) HasSubscriber(socketID string) bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
