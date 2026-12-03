@@ -200,7 +200,7 @@ func run() error {
 	httpAPI := &server.HTTPServer{
 		Apps: store, Channels: channels, Registry: registry,
 		Dispatcher: dispatcher, Publisher: publisher,
-		Path: cfg.Server.Path, Log: log,
+		Path: cfg.Server.Path, MaxRequestSize: cfg.Server.MaxRequestSize, Log: log,
 	}
 
 	mux := http.NewServeMux()

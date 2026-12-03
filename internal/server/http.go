@@ -4,6 +4,7 @@ import (
 	"crypto/md5"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -15,6 +16,10 @@ import (
 	"github.com/laravel/reverb-go/internal/pusher"
 )
 
+// defaultMaxRequestSize matches Reverb's own default, and applies when the
+// caller leaves MaxRequestSize unset.
+const defaultMaxRequestSize = 10_000
+
 // HTTPServer exposes the Pusher HTTP API plus a health check.
 type HTTPServer struct {
 	Apps       apps.Store
@@ -23,7 +28,19 @@ type HTTPServer struct {
 	Dispatcher *pusher.Dispatcher
 	Publisher  pusher.NodePublisher // optional pub/sub fan-out; nil if disabled
 	Path       string
-	Log        *slog.Logger
+	// MaxRequestSize caps an API request body in bytes. Zero means the
+	// default. The body has to be read before the signature can be checked —
+	// the signature covers its MD5 — so without a cap anyone who can reach
+	// the port can make the server buffer an unbounded request.
+	MaxRequestSize int
+	Log            *slog.Logger
+}
+
+func (s *HTTPServer) maxRequestSize() int64 {
+	if s.MaxRequestSize > 0 {
+		return int64(s.MaxRequestSize)
+	}
+	return defaultMaxRequestSize
 }
 
 // Mux returns an http.ServeMux wired to every Pusher API route.
@@ -40,8 +57,12 @@ func (s *HTTPServer) Mux() *http.ServeMux {
 	return mux
 }
 
+// health answers the same body Reverb does, so a probe that matches on
+// content rather than status behaves identically against either server.
 func (s *HTTPServer) health(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(`{"health":"OK"}`))
 }
 
 // dispatchAPI routes /apps/{id}/... requests to the right handler. We don't
@@ -71,8 +92,19 @@ func (s *HTTPServer) dispatchAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Bounded before the signature check, which is the only order that helps:
+	// verifying the signature requires the body's MD5, so an unauthenticated
+	// caller gets to hand us a body either way. MaxBytesReader caps what that
+	// costs and reports the overrun distinctly from a broken connection.
+	limit := s.maxRequestSize()
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "Payload too large.", http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, "read body", http.StatusBadRequest)
 		return
 	}
