@@ -100,7 +100,7 @@ func (s *WSServer) serve(ctx context.Context, ws *websocket.Conn, app *apps.Appl
 		})
 		broadcasts := s.Channels.UnsubscribeAll(app.ID, conn)
 		for _, b := range broadcasts {
-			b.Channel.Broadcast(b.Message, b.Except)
+			b.Channel.BroadcastInternal(b.Message, b.Except)
 		}
 		s.Registry.Remove(conn)
 		conn.Disconnect()

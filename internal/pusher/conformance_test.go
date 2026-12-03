@@ -138,3 +138,105 @@ func TestUnhandleableMessagesStillTapTheReason(t *testing.T) {
 
 // tap reaches the handler's observer for assertions.
 func tap(h *Handler) *Tap { return h.Channels.Tap }
+
+// A presence-cache channel's stored payload must survive member churn. Reverb
+// broadcasts member_added/member_removed through a path that doesn't touch
+// the cache, so a late subscriber replays the last real event rather than
+// somebody's arrival.
+func TestPresenceCacheChannelKeepsTheLastRealEvent(t *testing.T) {
+	h, first := conformanceEnv(t)
+	app := first.app
+
+	join := func(c *recConn, userID string) {
+		t.Helper()
+		data := `{"user_id":"` + userID + `"}`
+		auth := "key-1:" + channelSignature(app.Secret, c.ID(), "presence-cache-room", data)
+		send(t, h, c, map[string]any{"event": "pusher:subscribe", "data": map[string]any{
+			"channel": "presence-cache-room", "auth": auth, "channel_data": data,
+		}})
+	}
+
+	join(first, "1")
+	// A real event becomes the cached payload.
+	ch := h.Channels.Find(app.ID, "presence-cache-room")
+	if ch == nil {
+		t.Fatal("channel was not created")
+	}
+	ch.Broadcast(`{"event":"PriceChanged","channel":"presence-cache-room","data":"{\"price\":10}"}`, "")
+
+	// A second member joining broadcasts member_added to the first.
+	second := &recConn{id: "sock-2", app: app}
+	join(second, "2")
+
+	// A third subscriber must be replayed PriceChanged, not member_added.
+	third := &recConn{id: "sock-3", app: app}
+	join(third, "3")
+
+	var replayed map[string]any
+	for _, raw := range third.sent {
+		frame := decodeFrame(t, raw)
+		if frame["event"] == "PriceChanged" || frame["event"] == "pusher_internal:member_added" {
+			replayed = frame
+		}
+	}
+	if replayed == nil {
+		t.Fatalf("the late subscriber was replayed nothing: %v", third.sent)
+	}
+	if replayed["event"] != "PriceChanged" {
+		t.Fatalf("replayed %v, want the last real event; member churn clobbered the cache", replayed["event"])
+	}
+}
+
+// A bare cache- channel is public in Reverb (ChannelBroker maps it to
+// CacheChannel, which extends the plain Channel). Only the private- and
+// presence- cache variants need a signature. We used to classify every cache
+// channel as private, so an unauthenticated subscribe to cache-prices — which
+// works against Reverb — was refused with 4009.
+func TestPublicCacheChannelNeedsNoAuth(t *testing.T) {
+	for _, name := range []string{"cache-prices", "public-room"} {
+		t.Run(name, func(t *testing.T) {
+			h, conn := conformanceEnv(t)
+			send(t, h, conn, map[string]any{"event": "pusher:subscribe", "data": map[string]any{"channel": name}})
+
+			frame := conn.last(t)
+			if frame["event"] == "pusher:error" {
+				code, message := errorFrame(t, frame)
+				t.Fatalf("subscribing to %s without auth failed: %v %s", name, code, message)
+			}
+		})
+	}
+
+	// The private and presence cache variants still require one.
+	for _, name := range []string{"private-cache-prices", "presence-cache-room"} {
+		t.Run(name, func(t *testing.T) {
+			h, conn := conformanceEnv(t)
+			send(t, h, conn, map[string]any{"event": "pusher:subscribe", "data": map[string]any{"channel": name}})
+
+			code, _ := errorFrame(t, conn.last(t))
+			if code != 4009 {
+				t.Fatalf("%s accepted an unsigned subscribe (code %v)", name, code)
+			}
+		})
+	}
+}
+
+// A plain cache channel still caches whatever the API publishes, including an
+// event that happens to be named like an internal one — Reverb draws the line
+// by call path, not by event name.
+func TestCacheChannelCachesApiPublishedEvents(t *testing.T) {
+	h, early := conformanceEnv(t)
+
+	send(t, h, early, map[string]any{"event": "pusher:subscribe", "data": map[string]any{"channel": "cache-prices"}})
+	if got := early.last(t)["event"]; got != "pusher:cache_miss" {
+		t.Fatalf("first subscriber got %v, want a cache miss", got)
+	}
+
+	ch := h.Channels.Find(early.app.ID, "cache-prices")
+	ch.Broadcast(`{"event":"PriceChanged","channel":"cache-prices","data":"{\"price\":10}"}`, "")
+
+	late := &recConn{id: "sock-late", app: early.app}
+	send(t, h, late, map[string]any{"event": "pusher:subscribe", "data": map[string]any{"channel": "cache-prices"}})
+	if got := late.last(t)["event"]; got != "PriceChanged" {
+		t.Fatalf("late subscriber got %v, want the cached event", got)
+	}
+}

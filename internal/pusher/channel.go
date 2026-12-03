@@ -11,12 +11,15 @@ type channelKind int
 
 const (
 	kindPublic channelKind = iota
+	kindPublicCache
 	kindPrivate
 	kindPrivateCache
 	kindPresence
 	kindPresenceCache
 )
 
+// classify maps a channel name to its kind, matching Reverb's ChannelBroker.
+// Order matters: the cache variants are checked before their plain forms.
 func classify(name string) channelKind {
 	switch {
 	case strings.HasPrefix(name, "private-encrypted-"):
@@ -30,7 +33,9 @@ func classify(name string) channelKind {
 	case strings.HasPrefix(name, "presence-"):
 		return kindPresence
 	case strings.HasPrefix(name, "cache-"):
-		return kindPrivateCache // public cache; same caching mechanism
+		// Public: a bare cache- channel needs no auth, exactly like any other
+		// public channel. Only the private- and presence- cache variants do.
+		return kindPublicCache
 	default:
 		return kindPublic
 	}
@@ -43,7 +48,7 @@ func (k channelKind) isPresence() bool {
 	return k == kindPresence || k == kindPresenceCache
 }
 func (k channelKind) isCache() bool {
-	return k == kindPrivateCache || k == kindPresenceCache
+	return k == kindPublicCache || k == kindPrivateCache || k == kindPresenceCache
 }
 
 // subscriber tracks per-connection state on a channel.
@@ -182,6 +187,22 @@ func (c *Channel) Unsubscribe(conn Connection) (broadcast string, removed bool) 
 // excluding one (used to honor the `socket_id` parameter on event publishing).
 // Returns the number of recipients the message was delivered to.
 func (c *Channel) Broadcast(message string, exceptSocketID string) int {
+	return c.broadcast(message, exceptSocketID, true)
+}
+
+// BroadcastInternal delivers a message the server generated itself — presence
+// member_added and member_removed — without disturbing a cache channel's
+// stored payload. On a presence-cache channel, member churn would otherwise
+// overwrite the last real event, so a late subscriber would be replayed
+// somebody's arrival instead of the state it subscribed for.
+//
+// Reverb draws the same line by call path rather than by event name, so an
+// event published through the API is cached whatever it is called.
+func (c *Channel) BroadcastInternal(message string, exceptSocketID string) int {
+	return c.broadcast(message, exceptSocketID, false)
+}
+
+func (c *Channel) broadcast(message string, exceptSocketID string, cacheable bool) int {
 	c.mu.RLock()
 	subs := make([]*subscriber, 0, len(c.subs))
 	for _, s := range c.subs {
@@ -195,7 +216,7 @@ func (c *Channel) Broadcast(message string, exceptSocketID string) int {
 		s.conn.Send(message)
 	}
 
-	if c.kind.isCache() {
+	if cacheable && c.kind.isCache() {
 		c.mu.Lock()
 		c.cache = message
 		c.hasCache = true

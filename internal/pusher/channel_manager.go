@@ -107,7 +107,9 @@ func (m *ChannelManager) UnsubscribeAll(appID string, conn Connection) []Channel
 	return broadcasts
 }
 
-// ChannelBroadcast represents a deferred broadcast to a channel.
+// ChannelBroadcast represents a deferred broadcast to a channel. These are
+// always server-generated presence notices, so callers deliver them with
+// BroadcastInternal — see Channel.BroadcastInternal.
 type ChannelBroadcast struct {
 	Channel *Channel
 	Message string

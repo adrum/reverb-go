@@ -132,7 +132,7 @@ func (h *Handler) subscribe(c Connection, p SubscribePayload) {
 	if broadcast != "" {
 		// member_added goes to *others* on the channel, and must not become a
 		// cache channel's stored payload.
-		ch.Broadcast(broadcast, c.ID())
+		ch.BroadcastInternal(broadcast, c.ID())
 	}
 }
 
@@ -146,7 +146,7 @@ func (h *Handler) unsubscribe(c Connection, channelName string) {
 	})
 	msg, empty := ch.Unsubscribe(c)
 	if msg != "" {
-		ch.Broadcast(msg, c.ID())
+		ch.BroadcastInternal(msg, c.ID())
 	}
 	if empty {
 		h.Channels.Remove(c.App().ID, channelName)
