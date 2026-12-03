@@ -105,3 +105,11 @@ func TestHealthCheckBody(t *testing.T) {
 		t.Fatalf("body = %q, want {\"health\":\"OK\"}", body)
 	}
 }
+
+// newTestHTTP starts an API-only server and returns its base URL.
+func newTestHTTP(t *testing.T, api *HTTPServer) string {
+	t.Helper()
+	srv := httptest.NewServer(api.Mux())
+	t.Cleanup(srv.Close)
+	return srv.URL
+}

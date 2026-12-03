@@ -50,22 +50,22 @@ func main() {
 
 func run() error {
 	var (
-		host           string
-		port           int
-		path           string
-		yamlPath       string
-		laravelPath    string
-		pubsubFormat   string
-		tlsCert        string
-		tlsKey         string
-		socketPath     string
-		socketModeStr  string
-		dbDSN          string
-		adminPrefix    string
-		adminDisabled  bool
-		inspectorOn    bool
-		showVersion    bool
-		verbose        bool
+		host          string
+		port          int
+		path          string
+		yamlPath      string
+		laravelPath   string
+		pubsubFormat  string
+		tlsCert       string
+		tlsKey        string
+		socketPath    string
+		socketModeStr string
+		dbDSN         string
+		adminPrefix   string
+		adminDisabled bool
+		inspectorOn   bool
+		showVersion   bool
+		verbose       bool
 	)
 	flag.StringVar(&host, "host", "", "bind host (overrides config)")
 	flag.IntVar(&port, "port", 0, "bind port (overrides config)")
@@ -200,7 +200,8 @@ func run() error {
 	httpAPI := &server.HTTPServer{
 		Apps: store, Channels: channels, Registry: registry,
 		Dispatcher: dispatcher, Publisher: publisher,
-		Path: cfg.Server.Path, MaxRequestSize: cfg.Server.MaxRequestSize, Log: log,
+		Path: cfg.Server.Path, MaxRequestSize: cfg.Server.MaxRequestSize,
+		AuthTimestampGrace: cfg.Server.AuthTimestampGrace, Log: log,
 	}
 
 	mux := http.NewServeMux()

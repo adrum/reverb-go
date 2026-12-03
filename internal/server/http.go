@@ -10,7 +10,9 @@ import (
 	"log/slog"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/laravel/reverb-go/internal/apps"
 	"github.com/laravel/reverb-go/internal/pusher"
@@ -28,6 +30,11 @@ type HTTPServer struct {
 	Dispatcher *pusher.Dispatcher
 	Publisher  pusher.NodePublisher // optional pub/sub fan-out; nil if disabled
 	Path       string
+	// AuthTimestampGrace, when positive, rejects a signed request whose
+	// auth_timestamp is older than that many seconds. Off by default: Reverb
+	// never checks the timestamp, so enabling it is a deliberate divergence
+	// that trades drop-in fidelity for closing a replay window.
+	AuthTimestampGrace int
 	// MaxRequestSize caps an API request body in bytes. Zero means the
 	// default. The body has to be read before the signature can be checked —
 	// the signature covers its MD5 — so without a cap anyone who can reach
@@ -114,6 +121,10 @@ func (s *HTTPServer) dispatchAPI(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Authentication signature invalid.", http.StatusUnauthorized)
 		return
 	}
+	if !s.timestampFresh(r) {
+		http.Error(w, "Authentication signature invalid.", http.StatusUnauthorized)
+		return
+	}
 
 	switch {
 	case r.Method == http.MethodPost && len(parts) == 2 && parts[1] == "events":
@@ -138,12 +149,12 @@ func (s *HTTPServer) dispatchAPI(w http.ResponseWriter, r *http.Request) {
 // --- handlers -------------------------------------------------------------
 
 type eventsRequest struct {
-	Name     string          `json:"name"`
-	Data     string          `json:"data"`
-	Channels []string        `json:"channels"`
-	Channel  string          `json:"channel"`
-	SocketID string          `json:"socket_id"`
-	Info     string          `json:"info"`
+	Name     string   `json:"name"`
+	Data     string   `json:"data"`
+	Channels []string `json:"channels"`
+	Channel  string   `json:"channel"`
+	SocketID string   `json:"socket_id"`
+	Info     string   `json:"info"`
 }
 
 func (s *HTTPServer) handleEvents(w http.ResponseWriter, app *apps.Application, body []byte) {
@@ -308,6 +319,30 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// timestampFresh enforces AuthTimestampGrace when it is configured. A valid
+// signature is replayable forever without it, since the signature covers the
+// timestamp but nothing compares it to the clock. Always true when the grace
+// is unset, which is Reverb's own behaviour.
+func (s *HTTPServer) timestampFresh(r *http.Request) bool {
+	if s.AuthTimestampGrace <= 0 {
+		return true
+	}
+	raw := r.URL.Query().Get("auth_timestamp")
+	if raw == "" {
+		return false
+	}
+	ts, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return false
+	}
+	// Absolute difference, so a clock running ahead is refused too.
+	drift := time.Now().Unix() - ts
+	if drift < 0 {
+		drift = -drift
+	}
+	return drift <= int64(s.AuthTimestampGrace)
 }
 
 // verifyPusherSignature mirrors Controller::verifySignature: signs

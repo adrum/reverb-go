@@ -24,8 +24,14 @@ type Server struct {
 	Path           string `yaml:"path"`
 	Hostname       string `yaml:"hostname"`
 	MaxRequestSize int    `yaml:"max_request_size"`
-	TLSCert        string `yaml:"tls_cert"`
-	TLSKey         string `yaml:"tls_key"`
+	// AuthTimestampGrace rejects a signed API request whose auth_timestamp is
+	// older than this many seconds. Reverb does not check the timestamp at
+	// all, so this defaults to 0 (off) to stay drop-in; Pusher's own
+	// convention is 600. Setting it closes a replay window at the cost of
+	// refusing clients whose clocks have drifted.
+	AuthTimestampGrace int    `yaml:"auth_timestamp_grace"`
+	TLSCert            string `yaml:"tls_cert"`
+	TLSKey             string `yaml:"tls_key"`
 
 	// Socket, when set, switches the listener from TCP host:port to a unix
 	// domain socket at this filesystem path. Mutually exclusive with TLS —
@@ -49,15 +55,16 @@ type Scaling struct {
 func Default() *Config {
 	return &Config{
 		Server: Server{
-			Host:           env("REVERB_SERVER_HOST", "0.0.0.0"),
-			Port:           envInt("REVERB_SERVER_PORT", 8080),
-			Path:           env("REVERB_SERVER_PATH", ""),
-			Hostname:       env("REVERB_HOST", ""),
-			MaxRequestSize: envInt("REVERB_MAX_REQUEST_SIZE", 10000),
-			TLSCert:        env("REVERB_TLS_CERT", ""),
-			TLSKey:         env("REVERB_TLS_KEY", ""),
-			Socket:         env("REVERB_SOCKET", ""),
-			SocketMode:     envOctal("REVERB_SOCKET_MODE", 0),
+			Host:               env("REVERB_SERVER_HOST", "0.0.0.0"),
+			Port:               envInt("REVERB_SERVER_PORT", 8080),
+			Path:               env("REVERB_SERVER_PATH", ""),
+			Hostname:           env("REVERB_HOST", ""),
+			MaxRequestSize:     envInt("REVERB_MAX_REQUEST_SIZE", 10000),
+			AuthTimestampGrace: envInt("REVERB_AUTH_TIMESTAMP_GRACE", 0),
+			TLSCert:            env("REVERB_TLS_CERT", ""),
+			TLSKey:             env("REVERB_TLS_KEY", ""),
+			Socket:             env("REVERB_SOCKET", ""),
+			SocketMode:         envOctal("REVERB_SOCKET_MODE", 0),
 		},
 		Scaling: Scaling{
 			Enabled:  envBool("REVERB_SCALING_ENABLED", false),
