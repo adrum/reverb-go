@@ -17,9 +17,6 @@ permissions:
 jobs:
   goreleaser:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: golang
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,14 +26,13 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.25'
-          cache-dependency-path: golang/go.sum
+          cache-dependency-path: go.sum
 
       - uses: goreleaser/goreleaser-action@v6
         with:
           distribution: goreleaser
           version: '~> v2'
           args: release --clean
-          workdir: golang
         env:
           # GITHUB_TOKEN scopes to THIS repo — used for the release itself.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

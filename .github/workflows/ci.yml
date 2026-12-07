@@ -33,15 +33,12 @@ jobs:
           --health-retries 10
     env:
       TEST_POSTGRES_DSN: postgres://postgres:postgres@localhost:5432/reverb_test?sslmode=disable
-    defaults:
-      run:
-        working-directory: golang
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ matrix.go }}
-          cache-dependency-path: golang/go.sum
+          cache-dependency-path: go.sum
       - run: go vet ./...
       - run: go test -race ./...
 
@@ -49,15 +46,12 @@ jobs:
     name: build binary
     runs-on: ubuntu-latest
     needs: test
-    defaults:
-      run:
-        working-directory: golang
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: "1.25"
-          cache-dependency-path: golang/go.sum
+          cache-dependency-path: go.sum
       - name: build
         run: |
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
@@ -69,7 +63,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: reverb-binaries
-          path: golang/reverb-*
+          path: reverb-*
 
   docker:
     name: docker image
@@ -81,8 +75,8 @@ jobs:
       - name: build (no push)
         uses: docker/build-push-action@v6
         with:
-          context: golang
-          file: golang/Dockerfile
+          context: .
+          file: Dockerfile
           push: false
           # Just verify it builds; publishing requires registry credentials.
           tags: reverb-go:ci
