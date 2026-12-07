@@ -90,6 +90,45 @@ REVERB_SCHEME=http
 Now `broadcast(new MyEvent)` from Laravel routes through reverb-go to your
 subscribed Echo / pusher-js clients.
 
+### Point Laravel for Go at it
+
+[Laravel for Go](https://github.com/laravel/go-framework) bundles its own
+Reverb, run as a `reverb:start` subcommand of your application. You can run
+this server instead — both speak the Pusher protocol, so nothing on the
+application side changes.
+
+Don't start the bundled one. Run this binary, and point the app at it:
+
+```bash
+# The server, wherever you run it
+REVERB_APP_ID=local REVERB_APP_KEY=local-key REVERB_APP_SECRET=local-secret \
+REVERB_SERVER_HOST=127.0.0.1 REVERB_SERVER_PORT=8080 \
+  reverb --db sqlite:///var/lib/reverb/apps.db --inspector
+
+# The application: same credentials, pointed at that address
+REVERB_APP_ID=local
+REVERB_APP_KEY=local-key
+REVERB_APP_SECRET=local-secret
+REVERB_HOST=127.0.0.1
+REVERB_PORT=8080
+```
+
+The split is already in the framework's own configuration:
+`REVERB_SERVER_HOST` and `REVERB_SERVER_PORT` are what the server binds,
+while `REVERB_HOST` and `REVERB_PORT` are the address the application and
+browsers connect to. Leaving the first pair off your application and the
+second pair pointed here is the whole change.
+
+Worth doing when you want something the bundled server doesn't have: Redis
+pub/sub fan-out across multiple nodes, the admin UI, the JSON API, the MCP
+server, or the event inspector. If you need none of those, the bundled one
+is one less process to run.
+
+This is a process-level swap, not a library one. The framework's Reverb
+lives in `go.laravel.com/internal/reverb`, and Go's `internal` rule means no
+other module can import it — so there is no import to replace, in either
+direction. Both servers are reached over the wire.
+
 ### What "just works" out of the box
 
 - **Origin allowlist** — `*.test`, `*.localhost`, `localhost`, `127.0.0.1`,
