@@ -20,6 +20,13 @@ HMAC signing, channel auth, presence semantics, cache channels, client
 events, and Redis pub/sub fan-out are all wire-compatible with the upstream
 PHP implementation. No Laravel-side changes required.
 
+> **Unofficial.** This is an independent project, not affiliated with or
+> endorsed by Laravel. Laravel also ships its own Go Reverb inside
+> [`laravel/go-framework`](https://github.com/laravel/go-framework/tree/0.x/internal/reverb);
+> that one is part of the Laravel-for-Go framework and runs as a subcommand
+> of a Go application. This one is a standalone binary for Laravel apps that
+> stay in PHP — you keep the app and swap the server.
+
 The defaults are tuned for local development (Valet/Herd-style `*.test`
 domains, no auth, admin UI open). Going to production is a checklist of
 specific knobs to flip — see [Going to production](#going-to-production).
@@ -684,4 +691,16 @@ cd pusher-php-publish && composer install && cd ..
 
 ## License
 
-MIT, matching the upstream Laravel Reverb project.
+MIT — see [LICENSE](LICENSE).
+
+## Acknowledgements
+
+Built by reading [laravel/reverb](https://github.com/laravel/reverb), which
+is MIT licensed, and deliberately matching its behaviour down to the error
+codes and wire strings. Where this server and PHP Reverb disagreed, Reverb
+was treated as correct and this one was changed; the handful of remaining
+differences are deliberate and explained in the commit that introduced each.
+
+The Pusher protocol it speaks is Pusher's. "Laravel" and "Reverb" are
+trademarks of their respective owners and are used here only to describe
+what this software is compatible with.
