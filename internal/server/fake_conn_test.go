@@ -3,7 +3,7 @@ package server
 import (
 	"time"
 
-	"github.com/laravel/reverb-go/internal/apps"
+	"github.com/adrum/reverb-go/internal/apps"
 )
 
 // fakeConn implements pusher.Connection for tests.

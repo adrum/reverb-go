@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"github.com/laravel/reverb-go/internal/apps"
+	"github.com/adrum/reverb-go/internal/apps"
 	"gopkg.in/yaml.v3"
 )
 

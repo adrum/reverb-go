@@ -18,8 +18,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/laravel/reverb-go/internal/apps"
-	"github.com/laravel/reverb-go/internal/pusher"
+	"github.com/adrum/reverb-go/internal/apps"
+	"github.com/adrum/reverb-go/internal/pusher"
 )
 
 // testEnv wires a real WSServer + HTTPServer behind an httptest.Server so we

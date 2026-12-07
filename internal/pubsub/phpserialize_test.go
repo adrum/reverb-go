@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/laravel/reverb-go/internal/apps"
+	"github.com/adrum/reverb-go/internal/apps"
 )
 
 func TestApplicationRoundTrip(t *testing.T) {

@@ -1,6 +1,6 @@
 package pusher
 
-import "github.com/laravel/reverb-go/internal/apps"
+import "github.com/adrum/reverb-go/internal/apps"
 
 // NodePublisher is implemented by the scaling driver (Redis) to fan an event
 // out across the cluster. The HTTP API publishes both locally (immediate

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/laravel/reverb-go/internal/apps"
+	"github.com/adrum/reverb-go/internal/apps"
 )
 
 // The JSON API lives under {prefix}/api and is the machine-facing counterpart

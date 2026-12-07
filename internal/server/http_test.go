@@ -6,8 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/laravel/reverb-go/internal/apps"
-	"github.com/laravel/reverb-go/internal/pusher"
+	"github.com/adrum/reverb-go/internal/apps"
+	"github.com/adrum/reverb-go/internal/pusher"
 )
 
 // TestVerifyPusherSignature_FromPHPServer feeds the http.Server the exact

@@ -1,4 +1,4 @@
-module github.com/laravel/reverb-go
+module github.com/adrum/reverb-go
 
 go 1.25.0
 

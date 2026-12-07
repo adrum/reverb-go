@@ -18,8 +18,8 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
-	"github.com/laravel/reverb-go/internal/apps"
-	"github.com/laravel/reverb-go/internal/pusher"
+	"github.com/adrum/reverb-go/internal/apps"
+	"github.com/adrum/reverb-go/internal/pusher"
 )
 
 // fakeIdP is a tiny OIDC provider that supports just enough of the spec to

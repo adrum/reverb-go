@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/laravel/reverb-go/internal/apps"
+	"github.com/adrum/reverb-go/internal/apps"
 )
 
 // channelSignature builds the HMAC half of a pusher channel auth string.

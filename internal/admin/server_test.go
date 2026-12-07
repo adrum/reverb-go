@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/laravel/reverb-go/internal/apps"
-	"github.com/laravel/reverb-go/internal/pusher"
+	"github.com/adrum/reverb-go/internal/apps"
+	"github.com/adrum/reverb-go/internal/pusher"
 )
 
 func newTestServer(t *testing.T, user, pass string, withInspector bool) (*Server, *httptest.Server, *apps.SQLStore) {

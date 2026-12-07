@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/laravel/reverb-go/internal/apps"
-	"github.com/laravel/reverb-go/internal/pusher"
+	"github.com/adrum/reverb-go/internal/apps"
+	"github.com/adrum/reverb-go/internal/pusher"
 )
 
 // Format selects the on-wire encoding for the scaling channel.

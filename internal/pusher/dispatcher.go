@@ -3,7 +3,7 @@ package pusher
 import (
 	"encoding/json"
 
-	"github.com/laravel/reverb-go/internal/apps"
+	"github.com/adrum/reverb-go/internal/apps"
 )
 
 // Dispatcher delivers an event from the HTTP API (or pub/sub) into channel

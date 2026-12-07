@@ -15,12 +15,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/laravel/reverb-go/internal/admin"
-	"github.com/laravel/reverb-go/internal/apps"
-	"github.com/laravel/reverb-go/internal/config"
-	"github.com/laravel/reverb-go/internal/pubsub"
-	"github.com/laravel/reverb-go/internal/pusher"
-	"github.com/laravel/reverb-go/internal/server"
+	"github.com/adrum/reverb-go/internal/admin"
+	"github.com/adrum/reverb-go/internal/apps"
+	"github.com/adrum/reverb-go/internal/config"
+	"github.com/adrum/reverb-go/internal/pubsub"
+	"github.com/adrum/reverb-go/internal/pusher"
+	"github.com/adrum/reverb-go/internal/server"
 )
 
 // Build metadata injected by goreleaser via -ldflags="-X main.version=... ".

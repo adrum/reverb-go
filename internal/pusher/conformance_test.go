@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/laravel/reverb-go/internal/apps"
+	"github.com/adrum/reverb-go/internal/apps"
 )
 
 // These pin behaviors against Laravel Reverb (PHP) itself, so that "drop-in

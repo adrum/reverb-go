@@ -22,7 +22,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/laravel/reverb-go/internal/pusher"
+	"github.com/adrum/reverb-go/internal/pusher"
 )
 
 // Client speaks to a running reverb-go server: the admin API for management

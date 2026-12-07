@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/laravel/reverb-go/internal/apps"
+	"github.com/adrum/reverb-go/internal/apps"
 )
 
 // PHP `serialize()` codec scoped to what Laravel Reverb publishes on the

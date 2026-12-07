@@ -8,7 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/laravel/reverb-go/internal/mcpsrv"
+	"github.com/adrum/reverb-go/internal/mcpsrv"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

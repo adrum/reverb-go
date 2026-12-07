@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/laravel/reverb-go/internal/apps"
+	"github.com/adrum/reverb-go/internal/apps"
 )
 
 // Connection is the interface the protocol needs from any underlying transport

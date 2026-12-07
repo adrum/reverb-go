@@ -16,9 +16,9 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/laravel/reverb-go/internal/apps"
-	"github.com/laravel/reverb-go/internal/config"
-	"github.com/laravel/reverb-go/internal/pusher"
+	"github.com/adrum/reverb-go/internal/apps"
+	"github.com/adrum/reverb-go/internal/config"
+	"github.com/adrum/reverb-go/internal/pusher"
 	"github.com/redis/go-redis/v9"
 )
 

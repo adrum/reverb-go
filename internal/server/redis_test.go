@@ -12,10 +12,10 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
-	"github.com/laravel/reverb-go/internal/apps"
-	"github.com/laravel/reverb-go/internal/config"
-	"github.com/laravel/reverb-go/internal/pubsub"
-	"github.com/laravel/reverb-go/internal/pusher"
+	"github.com/adrum/reverb-go/internal/apps"
+	"github.com/adrum/reverb-go/internal/config"
+	"github.com/adrum/reverb-go/internal/pubsub"
+	"github.com/adrum/reverb-go/internal/pusher"
 )
 
 // node is a single self-contained reverb-go instance: its own

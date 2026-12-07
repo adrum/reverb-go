@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/laravel/reverb-go/internal/apps"
+	"github.com/adrum/reverb-go/internal/apps"
 )
 
 // TestAudit_RecordsAppCreate exercises the full path: real SQLite store +
