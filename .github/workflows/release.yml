@@ -34,9 +34,6 @@ jobs:
           version: '~> v2'
           args: release --clean
         env:
-          # GITHUB_TOKEN scopes to THIS repo — used for the release itself.
+          # Scoped to this repo, and supplied automatically — the release
+          # needs no other credentials.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Separate fine-grained PAT with write access to adrum/homebrew-tap.
-          # Create at https://github.com/settings/tokens?type=beta and save as
-          # a repo secret named HOMEBREW_TAP_GITHUB_TOKEN.
-          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}

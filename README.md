@@ -36,14 +36,11 @@ specific knobs to flip — see [Going to production](#going-to-production).
 The 30-second path. Local-dev defaults assume you're working on `*.test`,
 `localhost`, or `127.0.0.1` and trust everyone who can reach the port.
 
-### With Homebrew (macOS, Linux)
+### With a release binary
 
-```bash
-brew install adrum/tap/reverb-go
-```
-
-Tap repo: <https://github.com/adrum/homebrew-tap>. The formula is auto-updated
-by GoReleaser on every `v*` tag.
+Grab a `tar.gz` for your platform from
+[Releases](https://github.com/adrum/reverb-go/releases) — linux and darwin,
+amd64 and arm64 — then `tar xzf` it and put `reverb` on your `PATH`.
 
 ### With Docker
 
@@ -56,8 +53,8 @@ docker run --rm \
   ghcr.io/adrum/reverb-go:latest
 ```
 
-(Or `docker build -t reverb-go . && docker run …` against this repo until
-images are published.)
+Images are published to GHCR on every push to `main` and every `v*` tag:
+`:latest`, `:1.7`, `:1.7.0` and `:sha-…`.
 
 ### From source
 
