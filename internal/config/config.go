@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/adrum/reverb-go/internal/apps"
 	"gopkg.in/yaml.v3"
@@ -61,8 +62,8 @@ func Default() *Config {
 			Hostname:           env("REVERB_HOST", ""),
 			MaxRequestSize:     envInt("REVERB_MAX_REQUEST_SIZE", 10000),
 			AuthTimestampGrace: envInt("REVERB_AUTH_TIMESTAMP_GRACE", 0),
-			TLSCert:            env("REVERB_TLS_CERT", ""),
-			TLSKey:             env("REVERB_TLS_KEY", ""),
+			TLSCert:            envAny("", "REVERB_TLS_CERT", "REVERB_SERVER_TLS_CERT"),
+			TLSKey:             envAny("", "REVERB_TLS_KEY", "REVERB_SERVER_TLS_KEY"),
 			Socket:             env("REVERB_SOCKET", ""),
 			SocketMode:         envOctal("REVERB_SOCKET_MODE", 0),
 		},
@@ -106,16 +107,69 @@ func (c *Config) LoadAppFromEnv() {
 	if id == "" || key == "" || secret == "" {
 		return
 	}
-	c.Apps = append(c.Apps, &apps.Application{
+	app := &apps.Application{
 		ID:                     id,
 		Key:                    key,
 		Secret:                 secret,
 		PingInterval:           envInt("REVERB_APP_PING_INTERVAL", 60),
 		ActivityTimeout:        envInt("REVERB_APP_ACTIVITY_TIMEOUT", 30),
-		AllowedOrigins:         []string{"*"},
+		AllowedOrigins:         envList("REVERB_APP_ALLOWED_ORIGINS", []string{"*"}),
 		MaxMessageSize:         envInt("REVERB_APP_MAX_MESSAGE_SIZE", 10000),
 		AcceptClientEventsFrom: env("REVERB_APP_ACCEPT_CLIENT_EVENTS_FROM", "members"),
-	})
+	}
+
+	// Unset means unlimited, which is why this is a pointer and not a zero.
+	if n := envInt("REVERB_APP_MAX_CONNECTIONS", 0); n > 0 {
+		app.MaxConnections = &n
+	}
+
+	// Reverb publishes the whole rate_limiting block whether or not it is
+	// enabled, so the limits are read even when the flag is off — turning it
+	// on later then uses the values already configured.
+	if envBool("REVERB_APP_RATE_LIMITING_ENABLED", false) ||
+		os.Getenv("REVERB_APP_RATE_LIMIT_MAX_ATTEMPTS") != "" ||
+		os.Getenv("REVERB_APP_RATE_LIMIT_DECAY_SECONDS") != "" {
+		app.RateLimiting = &apps.RateLimiting{
+			Enabled:          envBool("REVERB_APP_RATE_LIMITING_ENABLED", false),
+			MaxAttempts:      envInt("REVERB_APP_RATE_LIMIT_MAX_ATTEMPTS", 60),
+			DecaySeconds:     envInt("REVERB_APP_RATE_LIMIT_DECAY_SECONDS", 60),
+			TerminateOnLimit: envBool("REVERB_APP_RATE_LIMIT_TERMINATE", false),
+		}
+	}
+
+	c.Apps = append(c.Apps, app)
+}
+
+// envAny returns the first of the named variables that is set. Laravel for
+// Go names the TLS pair REVERB_SERVER_TLS_CERT/_KEY, so both spellings are
+// accepted rather than silently ignoring whichever the operator picked.
+func envAny(d string, keys ...string) string {
+	for _, k := range keys {
+		if v := os.Getenv(k); v != "" {
+			return v
+		}
+	}
+	return d
+}
+
+// envList reads a comma-separated variable, trimming blanks. Laravel for Go
+// reads allowed origins this way; PHP Reverb only takes them from its config
+// array, so a single-app env setup had no way to set them here at all.
+func envList(k string, d []string) []string {
+	raw := os.Getenv(k)
+	if strings.TrimSpace(raw) == "" {
+		return d
+	}
+	out := make([]string, 0, strings.Count(raw, ",")+1)
+	for _, part := range strings.Split(raw, ",") {
+		if v := strings.TrimSpace(part); v != "" {
+			out = append(out, v)
+		}
+	}
+	if len(out) == 0 {
+		return d
+	}
+	return out
 }
 
 // LoadFromLaravel shells out to `php artisan config:show reverb --json` (or

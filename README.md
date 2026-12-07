@@ -517,7 +517,7 @@ so existing Reverb deployments can drop these straight in.
 | `REVERB_SERVER_PATH` | (empty) | URL prefix for all routes |
 | `REVERB_MAX_REQUEST_SIZE` | `10000` | Max API request body in bytes; over it answers 413 |
 | `REVERB_AUTH_TIMESTAMP_GRACE` | `0` (off) | Reject a signed API request older than N seconds. Reverb doesn't check the timestamp, so this is off by default; Pusher's convention is `600` |
-| `REVERB_TLS_CERT` / `REVERB_TLS_KEY` | — | Standalone TLS cert + key |
+| `REVERB_TLS_CERT` / `REVERB_TLS_KEY` | — | Standalone TLS cert + key. `REVERB_SERVER_TLS_CERT` / `_KEY`, the names Laravel for Go uses, are accepted too |
 | `REVERB_SOCKET` | — | Unix socket path; mutually exclusive with TLS |
 | `REVERB_SOCKET_MODE` | `0600` | Octal file mode for the unix socket |
 | `REVERB_APP_ID` / `_KEY` / `_SECRET` | — | Single-app credentials |
@@ -525,6 +525,12 @@ so existing Reverb deployments can drop these straight in.
 | `REVERB_APP_ACTIVITY_TIMEOUT` | `30` | Seconds before idle pruning |
 | `REVERB_APP_MAX_MESSAGE_SIZE` | `10000` | Per-connection message cap |
 | `REVERB_APP_ACCEPT_CLIENT_EVENTS_FROM` | `members` | `all` / `members` / `none` |
+| `REVERB_APP_MAX_CONNECTIONS` | unlimited | Cap on concurrent connections for the app |
+| `REVERB_APP_ALLOWED_ORIGINS` | `*` | Comma-separated origin patterns |
+| `REVERB_APP_RATE_LIMITING_ENABLED` | `false` | Per-connection message rate limit |
+| `REVERB_APP_RATE_LIMIT_MAX_ATTEMPTS` | `60` | Messages allowed per window |
+| `REVERB_APP_RATE_LIMIT_DECAY_SECONDS` | `60` | Window length in seconds |
+| `REVERB_APP_RATE_LIMIT_TERMINATE` | `false` | Close the socket instead of dropping the message |
 | `REVERB_DB` | — | DSN for SQLite (`sqlite://...`) or Postgres (`postgres://...`) |
 | `REVERB_SCALING_ENABLED` | `false` | Turn on Redis pub/sub fan-out |
 | `REVERB_SCALING_CHANNEL` | `reverb` | Redis pub/sub channel name |
