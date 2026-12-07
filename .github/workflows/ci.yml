@@ -3,6 +3,9 @@ name: CI
 on:
   push:
     branches: [main]
+    # Tags too, or the semver image tags below can never be produced — the
+    # docker job only ever saw main and stamped :latest.
+    tags: ['v*']
   pull_request:
     branches: [main]
 
