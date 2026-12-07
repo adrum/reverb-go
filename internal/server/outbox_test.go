@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -17,6 +20,47 @@ import (
 // two halves of the behaviour Reverb guarantees: a connection that falls far
 // enough behind is dropped rather than allowed to stall the channel, and one
 // that is merely slow still receives everything, in order.
+
+// smallSendBuffers accepts connections whose send buffers hold only a few
+// kilobytes, so a write to a peer that has stopped reading stops short
+// quickly instead of disappearing into however much the kernel decides to
+// buffer. Without this the drop test passes or fails depending on the
+// machine's socket tuning, which is how it passed locally and failed on CI.
+type smallSendBuffers struct{ net.Listener }
+
+func (l smallSendBuffers) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if tcp, ok := conn.(*net.TCPConn); ok {
+		_ = tcp.SetWriteBuffer(4096)
+	}
+	return conn, err
+}
+
+// dialSmallRead dials with a receive buffer small enough that the server
+// fills it long before it has queued outboxSize frames.
+func dialSmallRead(t *testing.T, env *tapEnv, ctx context.Context) *websocket.Conn {
+	t.Helper()
+	u, _ := url.Parse(env.server.URL)
+	u.Scheme = "ws"
+	u.Path = "/app/" + env.app.Key
+
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+			if tcp, ok := conn.(*net.TCPConn); ok {
+				_ = tcp.SetReadBuffer(4096)
+			}
+			return conn, err
+		},
+	}
+	c, _, err := websocket.Dial(ctx, u.String(), &websocket.DialOptions{
+		HTTPClient: &http.Client{Transport: transport},
+	})
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	return c
+}
 
 // subscribeWS opens a connection, subscribes it to a channel and returns it.
 func subscribeWS(t *testing.T, env *tapEnv, ctx context.Context, channel string) *websocket.Conn {
@@ -83,12 +127,25 @@ func TestSlowConnectionDoesNotStallTheChannel(t *testing.T) {
 
 // Past the cap the connection is dropped, not left silently missing events.
 func TestConnectionThatStopsReadingIsDropped(t *testing.T) {
-	env := newTapEnv(t, tapTestApp())
+	env := newTapEnvWith(t, tapTestApp(), func(l net.Listener) net.Listener {
+		return smallSendBuffers{l}
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	stuck := subscribeWS(t, env, ctx, "orders")
+	stuck := dialSmallRead(t, env, ctx)
 	defer stuck.CloseNow()
+	if _, _, err := stuck.Read(ctx); err != nil { // connection_established
+		t.Fatalf("handshake: %v", err)
+	}
+	sub := `{"event":"pusher:subscribe","data":{"channel":"orders"}}`
+	if err := stuck.Write(ctx, websocket.MessageText, []byte(sub)); err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
+	if _, _, err := stuck.Read(ctx); err != nil { // subscription_succeeded
+		t.Fatalf("subscription: %v", err)
+	}
+	// From here it reads nothing at all.
 
 	ch := env.channels.Find("local", "orders")
 	payload := strings.Repeat("x", 2000)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/coder/websocket"
 	"github.com/adrum/reverb-go/internal/apps"
 	"github.com/adrum/reverb-go/internal/pusher"
+	"github.com/coder/websocket"
 )
 
 // The handler-side tap kinds are covered in internal/pusher. These cover the
@@ -32,6 +33,13 @@ type tapEnv struct {
 }
 
 func newTapEnv(t *testing.T, app *apps.Application) *tapEnv {
+	return newTapEnvWith(t, app, nil)
+}
+
+// newTapEnvWith lets a test wrap the listener — used to shrink socket buffers
+// so a peer that stops reading backs the server up predictably instead of
+// depending on however much the kernel happens to buffer.
+func newTapEnvWith(t *testing.T, app *apps.Application, wrap func(net.Listener) net.Listener) *tapEnv {
 	t.Helper()
 	am := apps.NewManager([]*apps.Application{app})
 	tap := pusher.NewTap(64)
@@ -47,7 +55,11 @@ func newTapEnv(t *testing.T, app *apps.Application) *tapEnv {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/app/", ws.HTTPHandler())
-	srv := httptest.NewServer(mux)
+	srv := httptest.NewUnstartedServer(mux)
+	if wrap != nil {
+		srv.Listener = wrap(srv.Listener)
+	}
+	srv.Start()
 	t.Cleanup(srv.Close)
 
 	return &tapEnv{t: t, app: app, server: srv, tap: tap, channels: channels, registry: registry}
